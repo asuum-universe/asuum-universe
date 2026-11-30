@@ -39,6 +39,9 @@ import './features/command-palette/command-palette-css/palette-main.css';
 // ===== PERFORMANCE MONITOR =====
 import { PerformanceMonitor } from './core/performance';
 
+// ===== LOCAL AI (Universe File) =====
+import { registerTestHarness } from './core/local-ai';
+
 // ===== PHASE 1: CRITICAL FEATURES (Load Immediately) =====
 import { initializeWelcomeUI } from './features/welcome-screen/welcome-ts/welcome-ui';
 import { runWelcomeInitServices } from './features/welcome-screen/services/welcome-init.service';
@@ -97,6 +100,9 @@ async function initializeApp(): Promise<void> {
   runChatInitServices();
   initializeChatUI();
   initializeChatCollaboration();
+
+  /* Local AI test harness — console commands register */
+  registerTestHarness();
 
   requestAnimationFrame(() => {
     document.body.classList.add('app-ready');

@@ -3,15 +3,14 @@
    Load order: sidebar-main.css → sidebar-mobile.css
    --------------------------------------------------------------------------
    STILL ICON RAIL — every icon centre stays at 21px in BOTH states.
-   No `left:50%` mode-switch, no padding change → zero jump on toggle.
-   Only TEXT slides. Collapsed rail gets a Chats shortcut + flyout.
+   Slim expanded width (210px) · thin New Chat box · instant rail flyouts.
    ========================================================================== */
 
 .sidebar-overlay,#sidebarOverlay,.sidebar-close-btn,#sidebarCloseBtn{display:none!important;pointer-events:none!important}
 
 .sidebar{
   --sb-rail:42px;
-  --sb-wide:228px;
+  --sb-wide:210px;
   --sb-pad:5px;
   --sb-top:44px;
   --sb-row:34px;
@@ -22,9 +21,9 @@
   --sb-radius:7px;
   --sb-icon:18px;
   --sb-icon-left:7px;
-  --sb-box-inset:5px;          /* border 1 + padding 4 — CONSTANT in both states */
-  --sb-text:.8125rem;
-  --sb-chat-text:.78rem;
+  --sb-box-inset:5px;          /* border 1 + horizontal padding 4 — CONSTANT */
+  --sb-text:.8rem;
+  --sb-chat-text:.775rem;
 
   width:var(--sb-rail);
   background:var(--sidebar-bg,#0a0a0a);
@@ -35,7 +34,7 @@
   transition:width .34s cubic-bezier(.16,1,.3,1),background var(--theme-transition,.6s cubic-bezier(.4,0,.2,1));
 }
 .sidebar.expanded{width:var(--sb-wide)}
-.sidebar.hub-active.expanded{width:280px}
+.sidebar.hub-active.expanded{width:244px}
 .sidebar.hub-fullscreen{flex-grow:1!important;width:100%!important;border-radius:0!important;box-shadow:none;z-index:200}
 .sidebar.hub-fullscreen~.main-panel{width:0!important;min-width:0!important;flex-grow:0!important;opacity:0!important;padding:0!important;pointer-events:none;overflow:hidden;transition:width .34s cubic-bezier(.16,1,.3,1),opacity .24s ease .07s,padding .34s cubic-bezier(.16,1,.3,1)}
 .main-panel{border-radius:10px;overflow:hidden;position:relative;z-index:1;transition:width .34s cubic-bezier(.16,1,.3,1),opacity .24s ease,padding .34s cubic-bezier(.16,1,.3,1),min-width .34s cubic-bezier(.16,1,.3,1),flex-grow .34s cubic-bezier(.16,1,.3,1)}
@@ -61,15 +60,15 @@
 /* ── MIDDLE ── */
 .sb-middle{flex:1;min-height:0;display:flex;flex-direction:column;gap:var(--sb-row-gap);padding:2px var(--sb-pad) 0;overflow:hidden;position:relative;z-index:2}
 
-/* ── NEW CHAT BOX — padding CONSTANT so the icon never shifts ── */
+/* ── NEW CHAT BOX — THIN. Horizontal padding stays 4px so inset math holds ── */
 .new-chat-box{
   position:relative;
   width:100%;
-  padding:4px;
+  padding:2px 4px;
   border:1px solid var(--sidebar-border,rgba(255,255,255,.08));
-  border-radius:10px;
+  border-radius:9px;
   background:var(--sidebar-hover,rgba(255,255,255,.02));
-  margin:0 0 4px 0;
+  margin:0 0 3px 0;
   box-sizing:border-box;
   transition:border-color var(--theme-transition,.6s cubic-bezier(.4,0,.2,1)),
              background var(--theme-transition,.6s cubic-bezier(.4,0,.2,1)),
@@ -90,7 +89,6 @@
 
 /* ✅ ONE positioning mode, both states → icon centre locked at 21px */
 .sb-action-btn svg{position:absolute;left:var(--sb-icon-left);top:50%;transform:translateY(-50%);flex-shrink:0;width:var(--sb-icon);height:var(--sb-icon);display:block;color:var(--sidebar-text,#fafafa);filter:var(--sidebar-icon-filter,none);transition:color var(--theme-transition,.6s cubic-bezier(.4,0,.2,1))}
-/* Box inset compensation — applies in BOTH states (not only expanded) */
 .new-chat-box .sb-action-btn svg{left:calc(var(--sb-icon-left) - var(--sb-box-inset))}
 .new-chat-box .sb-btn-text{margin-left:31px}
 
@@ -100,11 +98,12 @@
 .sb-action-btn:active{transform:scale(.985)}
 .sb-action-btn:focus-visible{outline:2px solid var(--sidebar-text,#fafafa);outline-offset:-2px}
 
-/* ✅ ONLY the text slides — opacity + max-width + translate */
+/* ✅ ONLY the text slides */
 .sb-btn-text{font-size:var(--sb-text);font-weight:500;letter-spacing:.005em;line-height:1;white-space:nowrap;overflow:hidden;color:var(--sidebar-text,#fafafa);opacity:0;margin-left:36px;max-width:0;transform:translateX(-8px);transition:opacity .18s ease,max-width .32s cubic-bezier(.16,1,.3,1),transform .26s cubic-bezier(.16,1,.3,1),color var(--theme-transition,.6s cubic-bezier(.4,0,.2,1))}
-.sidebar.expanded .sb-btn-text{opacity:1;max-width:170px;transform:translateX(0);transition:opacity .26s ease .07s,max-width .36s cubic-bezier(.16,1,.3,1),transform .3s cubic-bezier(.16,1,.3,1) .04s,color var(--theme-transition,.6s cubic-bezier(.4,0,.2,1))}
+.sidebar.expanded .sb-btn-text{opacity:1;max-width:150px;transform:translateX(0);transition:opacity .26s ease .07s,max-width .36s cubic-bezier(.16,1,.3,1),transform .3s cubic-bezier(.16,1,.3,1) .04s,color var(--theme-transition,.6s cubic-bezier(.4,0,.2,1))}
 
-.sb-action-btn.new-chat-btn{border-radius:7px;margin:0}
+/* Thin inner row for New Chat only */
+.sb-action-btn.new-chat-btn{height:28px;min-height:28px;border-radius:7px;margin:0}
 .sb-action-btn.new-chat-btn::before{display:none!important}
 .sb-action-btn.new-chat-btn:hover{background:transparent!important}
 .sb-action-btn.new-chat-btn:active{transform:none!important}
@@ -119,7 +118,6 @@
 
 /* ==========================================================================
    RAIL CHATS SHORTCUT — collapsed-only icon below Model Hub
-   Slides in/out smoothly; opens a flyout with the full flat chat list.
    ========================================================================== */
 .sb-rail-chats-btn{
   display:flex;align-items:center;width:100%;
@@ -143,24 +141,23 @@
 .sb-rail-chats-count{position:absolute;top:3px;right:3px;min-width:13px;height:13px;padding:0 3px;border-radius:99px;background:var(--sidebar-text,#fafafa);color:var(--sidebar-bg,#0a0a0a);font-size:8px;font-weight:800;line-height:13px;text-align:center;font-variant-numeric:tabular-nums;box-sizing:border-box;pointer-events:none;transition:background var(--theme-transition,.6s cubic-bezier(.4,0,.2,1)),color var(--theme-transition,.6s cubic-bezier(.4,0,.2,1)),opacity .18s ease}
 .sb-rail-chats-count.empty{opacity:0}
 
-/* Expanded → shortcut collapses away, full list takes over */
 .sidebar.expanded .sb-rail-chats-btn{
   height:0;min-height:0;opacity:0;transform:translateX(-10px);
   margin:0;padding:0;pointer-events:none;overflow:hidden;
 }
 
-/* ── FLYOUT ── */
+/* ── FLYOUT (snappy) ── */
 .rail-chats-pop{
-  --sb-chat:32px;--sb-chat-gap:2px;--sb-chat-text:.78rem;--sb-radius:7px;
-  position:fixed;z-index:250;width:264px;max-height:62vh;
+  --sb-chat:32px;--sb-chat-gap:2px;--sb-chat-text:.775rem;--sb-radius:7px;
+  position:fixed;z-index:250;width:258px;max-height:62vh;
   background:var(--sidebar-bg,#0a0a0a);
   border:1px solid var(--sidebar-border,rgba(255,255,255,.12));
   border-radius:12px;
   box-shadow:0 14px 40px rgba(0,0,0,.36),0 3px 10px rgba(0,0,0,.22);
   display:flex;flex-direction:column;overflow:hidden;
   opacity:0;visibility:hidden;pointer-events:none;
-  transform:translateX(-10px) scale(.97);transform-origin:left top;
-  transition:opacity .2s ease,transform .26s cubic-bezier(.22,1,.36,1),visibility .2s ease,
+  transform:translateX(-8px) scale(.98);transform-origin:left top;
+  transition:opacity .13s ease,transform .17s cubic-bezier(.22,1,.36,1),visibility .13s ease,
              background var(--theme-transition,.6s cubic-bezier(.4,0,.2,1)),border-color var(--theme-transition,.6s cubic-bezier(.4,0,.2,1));
 }
 .rail-chats-pop.open{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(0) scale(1)}
@@ -226,7 +223,7 @@
 .sidebar-empty-state .ses-icon svg{width:19px;height:19px}
 .sidebar-empty-state .ses-hint{font-size:.65rem;font-weight:500;opacity:.7}
 
-/* ── BOTTOM / PROFILE — avatar left:3px fixed → centre 21px, never moves ── */
+/* ── BOTTOM / PROFILE — avatar left:3px fixed → centre 21px ── */
 .sb-bottom{display:flex;flex-direction:column;padding:7px var(--sb-pad);margin-top:auto;border-top:1px solid transparent;flex-shrink:0;position:relative;z-index:4;transition:border-color var(--theme-transition,.6s cubic-bezier(.4,0,.2,1))}
 .sidebar.expanded .sb-bottom{border-top-color:var(--sidebar-border,#1a1a1a)}
 .sb-profile-box{display:flex;align-items:center;width:100%;height:40px;border-radius:9px;background:var(--sidebar-hover,rgba(255,255,255,.03));border:1px solid var(--sidebar-border,rgba(255,255,255,.05));position:relative;overflow:hidden;transition:background var(--theme-transition,.6s cubic-bezier(.4,0,.2,1)),border-color var(--theme-transition,.6s cubic-bezier(.4,0,.2,1))}
@@ -235,9 +232,9 @@
 .sb-avatar svg{width:14px;height:14px;color:var(--sidebar-text-muted,#71717a)!important;stroke:var(--sidebar-text-muted,#71717a)!important;transition:color var(--theme-transition,.6s cubic-bezier(.4,0,.2,1)),stroke var(--theme-transition,.6s cubic-bezier(.4,0,.2,1))}
 .sb-avatar:hover{border-color:var(--sidebar-text,#fafafa)}
 .sb-profile-info{display:flex;flex-direction:column;gap:1px;opacity:0;overflow:hidden;text-align:left;white-space:nowrap;margin-left:39px;max-width:0;transform:translateX(-7px);transition:opacity .18s ease,max-width .32s cubic-bezier(.16,1,.3,1),transform .26s cubic-bezier(.16,1,.3,1)}
-.sidebar.expanded .sb-profile-info{opacity:1;max-width:112px;transform:translateX(0);transition:opacity .26s ease .08s,max-width .36s cubic-bezier(.16,1,.3,1),transform .3s cubic-bezier(.16,1,.3,1) .05s}
-.sb-name{font-size:.78rem;font-weight:600;color:var(--sidebar-text,#fafafa);line-height:1.22;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.01em;transition:color var(--theme-transition,.6s cubic-bezier(.4,0,.2,1))}
-.sb-status{font-size:.65rem;font-weight:500;color:var(--sidebar-text-muted,#71717a);line-height:1.22;white-space:nowrap;display:flex;align-items:center;gap:4px;transition:color var(--theme-transition,.6s cubic-bezier(.4,0,.2,1))}
+.sidebar.expanded .sb-profile-info{opacity:1;max-width:98px;transform:translateX(0);transition:opacity .26s ease .08s,max-width .36s cubic-bezier(.16,1,.3,1),transform .3s cubic-bezier(.16,1,.3,1) .05s}
+.sb-name{font-size:.775rem;font-weight:600;color:var(--sidebar-text,#fafafa);line-height:1.22;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.01em;transition:color var(--theme-transition,.6s cubic-bezier(.4,0,.2,1))}
+.sb-status{font-size:.64rem;font-weight:500;color:var(--sidebar-text-muted,#71717a);line-height:1.22;white-space:nowrap;display:flex;align-items:center;gap:4px;transition:color var(--theme-transition,.6s cubic-bezier(.4,0,.2,1))}
 .sb-status::before{content:'';width:4.5px;height:4.5px;border-radius:50%;background:#22c55e;flex-shrink:0;box-shadow:0 0 4px rgba(34,197,94,.45);animation:statusPulse 2.4s ease-in-out infinite}
 @keyframes statusPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.65;transform:scale(.88)}}
 
@@ -318,8 +315,10 @@ body.main-dark .sidebar-mobile-overlay{--sb-scrim:rgba(0,0,0,.58);--sb-scrim-edg
 .sidebar-mobile-overlay.dragging{transition:none!important}
 
 @media(min-width:1440px){
-  .sidebar{--sb-wide:236px;--sb-row:36px;--sb-chat:33px;--sb-chat-text:.8rem}
-  .sidebar.hub-active.expanded{width:290px}
+  .sidebar{--sb-wide:218px;--sb-row:36px;--sb-chat:33px;--sb-chat-text:.79rem}
+  .sidebar.hub-active.expanded{width:252px}
+  .sidebar.expanded .sb-btn-text{max-width:158px}
+  .sidebar.expanded .sb-profile-info{max-width:104px}
 }
 
 @media(prefers-reduced-motion:reduce){

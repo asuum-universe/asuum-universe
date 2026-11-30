@@ -6,11 +6,10 @@
  * Delegates: touch drag → sidebar-gestures.ts (destroyable).
  *
  * DESKTOP
- *   Icons are position-locked (CSS) — only text slides on toggle.
- *   Collapsed rail shows a Chats shortcut → flyout with the full flat list.
+ *   Icons position-locked (CSS) — only text slides on toggle.
+ *   Rail: INSTANT hover open/close for the Chats flyout.
  * MOBILE
- *   Drawer. Outside tap / scrim / Escape closes. Chat click auto-closes.
- *   Swipe open/close with live scrim. Rail shortcut hidden.
+ *   Drawer. Outside tap / scrim / Escape closes. Swipe with live scrim.
  *
  * Re-init safe: listeners bound to an AbortController aborted before re-init.
  */
@@ -52,8 +51,10 @@ const THEME_KEY = 'asuum_sidebar_theme';
 const MOBILE_BP = 768;
 const NARROW_BP = 380;
 const SCRIM_FADE_MS = 320;
-const RAIL_HOVER_OPEN_MS = 140;
-const RAIL_HOVER_CLOSE_MS = 260;
+/* INSTANT feel: open on next tick, close after a tiny grace to cross the gap */
+const RAIL_HOVER_OPEN_MS = 0;
+const RAIL_HOVER_CLOSE_MS = 70;
+const RAIL_GAP_PX = 6;
 
 /* ───────────────────────── ICONS ───────────────────────── */
 const ICON_DOTS = `<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>`;
@@ -71,6 +72,7 @@ const ICON_TRASH_LG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
+function asElement(v: EventTarget | null): Element | null { return v instanceof Element ? v : null; }
 function isMobile(): boolean { return window.innerWidth <= MOBILE_BP; }
 function isOpen(): boolean {
   const sb = sidebarEl;
@@ -80,7 +82,7 @@ function isRailMode(): boolean { return !isMobile() && !isOpen(); }
 function fallbackWidth(): number {
   if (window.innerWidth <= NARROW_BP) return 264;
   if (isMobile()) return 276;
-  return 228;
+  return 208;
 }
 function drawerWidth(): number {
   const sb = sidebarEl;
@@ -228,7 +230,7 @@ export function initializeSidebarUI(): void {
   const signal = controller.signal;
 
   sidebarEl = sb;
-  console.log('📋 Sidebar UI (still icons · rail chats flyout · live scrim)');
+  console.log('📋 Sidebar UI (slim box · instant rail hover · narrow expanded)');
 
   applyTheme(storedTheme() || 'dark');
 
@@ -256,23 +258,24 @@ export function initializeSidebarUI(): void {
   });
 
   const onToggle = (e: Event): void => {
-    const t = e.target as HTMLElement | null;
+    const t = asElement(e.target);
     if (!t || !t.closest('#sidebarToggle,.sb-toggle-btn')) return;
     e.stopPropagation();
     e.preventDefault();
+    closeRailPop(true);
     toggleSidebar();
   };
   document.addEventListener('pointerup', onToggle, { capture: true, signal });
   document.addEventListener('click', onToggle, { capture: true, signal });
   document.addEventListener('keydown', (e: KeyboardEvent) => {
-    const t = e.target as HTMLElement | null;
+    const t = asElement(e.target);
     if (!t || !t.closest('#sidebarToggle,.sb-toggle-btn')) return;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); toggleSidebar(); }
   }, { capture: true, signal });
 
   const dismissPopups = (e: Event): void => {
     if (Date.now() < suppressUntil) return;
-    const t = e.target as HTMLElement | null;
+    const t = asElement(e.target);
     if (!t) return;
     const row = menuEl;
     const bulk = bulkMenuEl;
@@ -309,7 +312,7 @@ export function initializeSidebarUI(): void {
 
   document.addEventListener('click', (e: Event) => {
     if (railPopOpen && railPinned) {
-      const t = e.target as HTMLElement | null;
+      const t = asElement(e.target);
       const inBtn = t && railBtnEl?.contains(t);
       const inPop = t && railPopEl?.contains(t);
       const inMenu = t && railMenuEl?.contains(t);
@@ -317,7 +320,7 @@ export function initializeSidebarUI(): void {
     }
     if (!isMobile()) return;
     if (Date.now() < suppressUntil) return;
-    const target = e.target as HTMLElement | null;
+    const target = asElement(e.target);
     if (!target) return;
     if (target.closest('#sidebarToggle,.sb-toggle-btn')) return;
     const host = sidebarEl;
@@ -325,7 +328,7 @@ export function initializeSidebarUI(): void {
     if (menuEl && menuEl.contains(target)) return;
     if (bulkMenuEl && bulkMenuEl.contains(target)) return;
     if (scrimEl && scrimEl.contains(target)) return;
-    if (target.closest('.cr-overlay,.mh-overlay,.mm-wrap')) return;
+    if (target.closest('.cr-overlay,.mh-overlay,.mm-wrap,.mh-quick-pop')) return;
     if (isOpen()) closeSidebar();
   }, { signal });
 
@@ -524,6 +527,15 @@ function clearRailTimers(): void {
   if (railOpenTimer !== null) { clearTimeout(railOpenTimer); railOpenTimer = null; }
   if (railCloseTimer !== null) { clearTimeout(railCloseTimer); railCloseTimer = null; }
 }
+function cancelRailClose(): void {
+  if (railCloseTimer !== null) { clearTimeout(railCloseTimer); railCloseTimer = null; }
+}
+/** True when the pointer is heading into the button or the flyout. */
+function headingIntoRail(rel: Element | null): boolean {
+  if (!rel) return false;
+  return !!(railBtnEl?.contains(rel) || railPopEl?.contains(rel) || railMenuEl?.contains(rel));
+}
+
 function ensureRailChats(signal: AbortSignal): void {
   const sb = sidebarEl;
   if (!sb) return;
@@ -567,25 +579,30 @@ function ensureRailChats(signal: AbortSignal): void {
     else { railPinned = true; openRailPop(); }
   }, { signal });
 
+  /* INSTANT open on hover */
   btn.addEventListener('mouseenter', () => {
     if (!isRailMode()) return;
-    if (railCloseTimer !== null) { clearTimeout(railCloseTimer); railCloseTimer = null; }
+    cancelRailClose();
     if (railPopOpen) return;
+    if (railOpenTimer !== null) clearTimeout(railOpenTimer);
     railOpenTimer = setTimeout(() => { railOpenTimer = null; openRailPop(); }, RAIL_HOVER_OPEN_MS);
   }, { signal });
 
-  btn.addEventListener('mouseleave', () => {
+  /* INSTANT close — unless the pointer is moving into the flyout */
+  btn.addEventListener('mouseleave', (e: MouseEvent) => {
     if (railOpenTimer !== null) { clearTimeout(railOpenTimer); railOpenTimer = null; }
     if (!railPopOpen || railPinned) return;
+    if (headingIntoRail(asElement(e.relatedTarget))) return;
+    cancelRailClose();
     railCloseTimer = setTimeout(() => { railCloseTimer = null; closeRailPop(); }, RAIL_HOVER_CLOSE_MS);
   }, { signal });
 
-  pop.addEventListener('mouseenter', () => {
-    if (railCloseTimer !== null) { clearTimeout(railCloseTimer); railCloseTimer = null; }
-  }, { signal });
+  pop.addEventListener('mouseenter', cancelRailClose, { signal });
 
-  pop.addEventListener('mouseleave', () => {
+  pop.addEventListener('mouseleave', (e: MouseEvent) => {
     if (!railPopOpen || railPinned || railMenuEl) return;
+    if (headingIntoRail(asElement(e.relatedTarget))) return;
+    cancelRailClose();
     railCloseTimer = setTimeout(() => { railCloseTimer = null; closeRailPop(); }, RAIL_HOVER_CLOSE_MS);
   }, { signal });
 
@@ -622,7 +639,7 @@ function renderRailChats(): void {
     const id = el.dataset.id;
     el.addEventListener('click', (e) => {
       e.stopPropagation();
-      const t = e.target as HTMLElement | null;
+      const t = asElement(e.target);
       if (t && t.closest('.chat-item-menu')) return;
       if (!id) return;
       setActiveWorkspaceFilter(null);
@@ -652,9 +669,8 @@ function positionRailPop(): void {
   const r = btn.getBoundingClientRect();
   const w = pop.offsetWidth || 264;
   const h = pop.offsetHeight || 320;
-  const gap = 10;
-  let left = r.right + gap;
-  if (left + w > window.innerWidth - 12) left = Math.max(12, r.left - w - gap);
+  let left = r.right + RAIL_GAP_PX;
+  if (left + w > window.innerWidth - 12) left = Math.max(12, r.left - w - RAIL_GAP_PX);
   let top = r.top - 6;
   if (top + h > window.innerHeight - 12) top = window.innerHeight - h - 12;
   if (top < 12) top = 12;
@@ -694,7 +710,7 @@ function closeRailPop(force = false): void {
   if (pop) pop.classList.remove('open');
 }
 
-/* Fixed-position row menu for flyout items (sidebar-relative math would clip). */
+/* Fixed-position row menu for flyout items */
 function openRailItemMenu(anchor: HTMLElement, id: string, title: string): void {
   closeRailItemMenu();
   railMenuAnchor = anchor;
@@ -710,6 +726,7 @@ function openRailItemMenu(anchor: HTMLElement, id: string, title: string): void 
 
   pop.addEventListener('click', (e) => e.stopPropagation());
   pop.addEventListener('mousedown', (e) => e.stopPropagation());
+  pop.addEventListener('mouseenter', cancelRailClose);
 
   pop.querySelector('.rename-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -835,7 +852,7 @@ function wireListEvents(): void {
 
     el.addEventListener('click', (e) => {
       e.stopPropagation();
-      const t = e.target as HTMLElement | null;
+      const t = asElement(e.target);
       if (t && t.closest('.chat-item-menu')) return;
       if (!id) return;
       closeMenu();
