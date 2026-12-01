@@ -1,4 +1,4 @@
-/* welcome-main.css — DESKTOP BASE (mobile rules welcome-mobile.css mein) */
+/* welcome-main.css — DESKTOP BASE (input positioning input-main.css mein hai) */
 
 .main-panel{
   background-color:var(--theme-bg);
@@ -59,20 +59,11 @@ body.main-dark .welcome-line{text-shadow:0 1px 20px rgba(0,0,0,.4)}
 @keyframes cursorBlink{0%,49%{opacity:1}50%,100%{opacity:0}}
 .welcome-hero-container.cursor-hidden .typewriter-cursor{display:none}
 
-/* ===== INPUT (welcome) — desktop centred card ===== */
-.main-panel:not(.chat-active) .input-container{
-  position:absolute;top:38%;left:50%;transform:translateX(-50%);
-  z-index:2;opacity:0;transition:opacity .5s ease .3s;
-}
-.main-panel:not(.chat-active) .input-container.visible{opacity:1}
-.main-panel.chat-active .input-container{
-  position:relative;top:auto;left:auto;transform:none;
-  opacity:1;margin-bottom:8px;transition:opacity .3s ease;
-}
-
 .main-panel.animations-paused .typewriter-cursor{animation-play-state:paused!important}
 
+/* ⚠️ INPUT POSITIONING REMOVED — sab input-main.css mein hai */
+
 @media(prefers-reduced-motion:reduce){
-  .welcome-line,.main-panel:not(.chat-active) .input-container{animation:none!important;opacity:1!important}
+  .welcome-line{animation:none!important;opacity:1!important}
   .typewriter-cursor{animation:none!important;opacity:1}
 }

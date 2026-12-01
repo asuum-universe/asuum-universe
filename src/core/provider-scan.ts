@@ -3,17 +3,15 @@
  * ✅ Gemini: "models" array + name prefix stripping + free model DB
  * ✅ Anthropic: x-api-key header + claude model parsing
  * ✅ Cohere: v2 API + model list
- * ✅ OpenAI-compatible: Groq, DeepSeek, OpenRouter, Together, Fireworks, Mistral, NVIDIA, Cerebras, SambaNova, Hyperbolic, Novita, AI21, Perplexity, xAI, OpenAI
- * ✅ Built-in free model intelligence (hardcoded per provider)
- * ✅ Built-in pricing intelligence (hardcoded per provider per model)
- * ✅ 24h cache · CORS-safe · key NEVER logged
+ * ✅ OpenAI-compatible: Groq, DeepSeek, OpenRouter, Together, Fireworks, Mistral, NVIDIA, etc.
+ * ✅ 24h localStorage cache · CORS-safe · key NEVER logged
  */
 import { PROVIDER_REGISTRY } from './providers';
 import { loadApiKey } from './crypto';
 
 const CACHE_PREFIX = 'asuum_scan_v2_';
 const TTL = 24 * 60 * 60 * 1000;
-const TIMEOUT_MS = 15000;
+const TIMEOUT_MS = 12000;
 
 export type ScanStatus = 'ok' | 'invalid' | 'cors' | 'unsupported' | 'nokey' | 'error';
 
@@ -26,7 +24,6 @@ export interface ScannedModel {
   outPrice: number | null;
   context: number;
   created: number;
-  modalities?: string[];
 }
 
 export interface ScanReport {
@@ -47,94 +44,36 @@ export interface ScanReport {
   freeTier: boolean;
 }
 
-/* ── Known free-tier providers ── */
-const FREE_TIER_PROVIDERS = new Set([
+const FREE_TIER = new Set([
   'groq', 'gemini', 'openrouter', 'cerebras', 'mistral', 'nvidia',
   'sambanova', 'hyperbolic', 'together', 'novita',
 ]);
 
-/* ── Known free models per provider (hardcoded intelligence) ── */
-const KNOWN_FREE_MODELS: Record<string, Set<string>> = {
-  openrouter: new Set([
-    'meta-llama/llama-3.2-3b-instruct:free',
-    'meta-llama/llama-3.1-8b-instruct:free',
-    'meta-llama/llama-3.1-70b-instruct:free',
-    'meta-llama/llama-3.3-70b-instruct:free',
-    'meta-llama/llama-3-8b-instruct:free',
-    'qwen/qwen-2.5-72b-instruct:free',
-    'qwen/qwen-2.5-7b-instruct:free',
-    'qwen/qwen-2.5-coder-32b-instruct:free',
-    'mistralai/mistral-7b-instruct:free',
-    'mistralai/mistral-7b-instruct-v0.3:free',
-    'google/gemma-2-9b-it:free',
-    'google/gemma-2-27b-it:free',
-    'microsoft/phi-3-medium-128k-instruct:free',
-    'microsoft/phi-3-mini-128k-instruct:free',
-    'nousresearch/hermes-3-llama-3.1-405b:free',
-    'huggingfaceh4/zephyr-7b-beta:free',
-  ]),
-  groq: new Set([
-    'llama-3.1-8b-instant', 'llama-3.1-70b-versatile', 'llama-3.3-70b-versatile',
-    'llama3-8b-8192', 'llama3-70b-8192', 'llama-guard-3-8b',
-    'gemma2-9b-it', 'gemma-7b-it', 'mixtral-8x7b-32768',
-  ]),
-  gemini: new Set([
-    'gemini-1.5-flash', 'gemini-1.5-flash-8b', 'gemini-1.5-flash-8b-latest',
-    'gemini-1.5-flash-latest', 'gemini-pro', 'gemini-1.0-pro',
-    'gemini-2.0-flash-exp', 'gemini-2.0-flash-thinking-exp',
-    'gemini-exp-1206',
-    'text-embedding-004', 'aqa',
-  ]),
-  cerebras: new Set(['llama3.1-8b', 'llama3.1-70b', 'llama-3.3-70b']),
-  sambanova: new Set(['Meta-Llama-3.1-8B-Instruct', 'Meta-Llama-3.1-70B-Instruct', 'Meta-Llama-3.1-405B-Instruct']),
-  hyperbolic: new Set(['meta-llama/Meta-Llama-3-8B-Instruct']),
-  mistral: new Set(['open-mistral-7b', 'open-mixtral-8x7b', 'open-mixtral-8x22b', 'mistral-small-latest']),
-};
-
-/* ── Pricing intelligence (USD per 1M tokens) ── */
-const KNOWN_PRICING: Record<string, Record<string, { in: number; out: number }>> = {
-  gemini: {
-    'gemini-1.5-pro': { in: 1.25, out: 5.0 },
-    'gemini-1.5-pro-latest': { in: 1.25, out: 5.0 },
-    'gemini-1.5-flash': { in: 0.075, out: 0.30 },
-    'gemini-1.5-flash-8b': { in: 0.0375, out: 0.15 },
-    'gemini-2.0-flash-exp': { in: 0.075, out: 0.30 },
-    'gemini-2.0-flash-thinking-exp': { in: 0.075, out: 0.30 },
-  },
-  openai: {
-    'gpt-4o': { in: 2.50, out: 10.0 },
-    'gpt-4o-mini': { in: 0.15, out: 0.60 },
-    'gpt-4-turbo': { in: 10.0, out: 30.0 },
-    'gpt-3.5-turbo': { in: 0.50, out: 1.50 },
-    'o1': { in: 15.0, out: 60.0 },
-    'o1-mini': { in: 3.0, out: 12.0 },
-  },
-  anthropic: {
-    'claude-3-5-sonnet-latest': { in: 3.0, out: 15.0 },
-    'claude-3-5-sonnet-20241022': { in: 3.0, out: 15.0 },
-    'claude-3-5-haiku-latest': { in: 0.80, out: 4.0 },
-    'claude-3-5-haiku-20241022': { in: 0.80, out: 4.0 },
-    'claude-3-opus-latest': { in: 15.0, out: 75.0 },
-    'claude-3-opus-20240229': { in: 15.0, out: 75.0 },
-    'claude-3-sonnet-20240229': { in: 3.0, out: 15.0 },
-    'claude-3-haiku-20240307': { in: 0.25, out: 1.25 },
-  },
-  deepseek: {
-    'deepseek-chat': { in: 0.14, out: 0.28 },
-    'deepseek-coder': { in: 0.14, out: 0.28 },
-    'deepseek-reasoner': { in: 0.55, out: 2.19 },
-  },
-  mistral: {
-    'mistral-large-latest': { in: 2.0, out: 6.0 },
-    'mistral-small-latest': { in: 0.20, out: 0.60 },
-    'codestral-latest': { in: 0.30, out: 0.90 },
-  },
-};
-
 type Shape = 'openai' | 'gemini' | 'anthropic' | 'cohere';
 interface Target { url: string; headers: Record<string, string>; shape: Shape }
 
-/* ── Helpers ── */
+interface RawModel {
+  id?: string;
+  name?: string;
+  display_name?: string;
+  displayName?: string;
+  owned_by?: string;
+  ownedBy?: string;
+  created?: number;
+  created_at?: number;
+  context_length?: number;
+  context_window?: number;
+  inputTokenLimit?: number;
+  max_tokens?: number;
+  pricing?: { prompt?: string; completion?: string };
+  endpoints?: string[];
+}
+interface RawBody {
+  data?: RawModel[];
+  models?: RawModel[];
+  error?: { message?: string };
+}
+
 const num = (v: unknown): number | null => {
   if (v === undefined || v === null || v === '') return null;
   const n = Number(v);
@@ -157,11 +96,10 @@ function baseUrlFor(pid: string): string | null {
   return PROVIDER_REGISTRY[pid]?.baseUrl ?? null;
 }
 
-/* ── Per-provider endpoint selection ── */
-function targetFor(pid: string, key: string): Target | null {
+function targetFor(pid: string, apiKey: string): Target | null {
   if (pid === 'gemini') {
     return {
-      url: `https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${encodeURIComponent(key)}`,
+      url: `https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${encodeURIComponent(apiKey)}`,
       headers: {},
       shape: 'gemini',
     };
@@ -170,7 +108,7 @@ function targetFor(pid: string, key: string): Target | null {
     return {
       url: 'https://api.anthropic.com/v1/models?limit=200',
       headers: {
-        'x-api-key': key,
+        'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
         'anthropic-dangerous-direct-browser-access': 'true',
       },
@@ -180,7 +118,7 @@ function targetFor(pid: string, key: string): Target | null {
   if (pid === 'cohere') {
     return {
       url: 'https://api.cohere.ai/v2/models?page_size=200',
-      headers: { Authorization: `Bearer ${key}` },
+      headers: { Authorization: `Bearer ${apiKey}` },
       shape: 'cohere',
     };
   }
@@ -188,136 +126,49 @@ function targetFor(pid: string, key: string): Target | null {
   if (!base) return null;
   return {
     url: `${base.replace(/\/+$/, '')}/models`,
-    headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
     shape: 'openai',
   };
 }
 
-/* ── Intelligence: is this model free / what's its price? ── */
-function isModelFree(pid: string, modelId: string, apiPrice: number | null): boolean {
-  if (apiPrice === 0) return true;
-  if (/:free$/i.test(modelId)) return true;
-  const known = KNOWN_FREE_MODELS[pid];
-  if (!known) return false;
-  if (known.has(modelId)) return true;
-  for (const k of known) if (modelId.startsWith(k + '-') || modelId === k) return true;
-  return false;
-}
+function parse(body: RawBody, shape: Shape): ScannedModel[] {
+  const rows: RawModel[] = Array.isArray(body.data) ? body.data
+    : Array.isArray(body.models) ? body.models
+    : Array.isArray(body as unknown as RawModel[]) ? (body as unknown as RawModel[])
+    : [];
 
-function getModelPricing(pid: string, modelId: string, apiIn: number | null, apiOut: number | null): { in: number | null; out: number | null } {
-  if (apiIn !== null || apiOut !== null) return { in: apiIn, out: apiOut };
-  const known = KNOWN_PRICING[pid];
-  if (!known) return { in: null, out: null };
-  const exact = known[modelId];
-  if (exact) return { in: exact.in, out: exact.out };
-  // Base model match (e.g. "gemini-1.5-pro-002" → "gemini-1.5-pro")
-  for (const [k, p] of Object.entries(known)) {
-    if (modelId.startsWith(k + '-') || modelId.startsWith(k + '_') || modelId.startsWith(k + ':')) return { in: p.in, out: p.out };
-  }
-  return { in: null, out: null };
-}
-
-/* ── Shape parsers ── */
-interface ParsedRow {
-  id: string;
-  label: string;
-  owner: string;
-  context: number;
-  created: number;
-  apiIn: number | null;
-  apiOut: number | null;
-}
-
-function parseOpenAI(data: unknown[]): ParsedRow[] {
-  const out: ParsedRow[] = [];
-  for (const r of data as Array<Record<string, unknown>>) {
-    const id = String(r.id ?? r.name ?? '').trim();
+  const out: ScannedModel[] = [];
+  for (const r of rows) {
+    let id = String(r.id ?? r.name ?? '').trim();
     if (!id) continue;
-    const pricing = r.pricing as { prompt?: string; completion?: string } | undefined;
-    const pin = num(pricing?.prompt);
-    const pout = num(pricing?.completion);
+    if (shape === 'gemini') id = id.replace(/^models\//, '');
+
+    const pin = num(r.pricing?.prompt);
+    const pout = num(r.pricing?.completion);
+    const inPrice = pin === null ? null : pin * 1_000_000;
+    const outPrice = pout === null ? null : pout * 1_000_000;
+    const free = /:free$/i.test(id) || (inPrice !== null && inPrice === 0 && (outPrice ?? 0) === 0);
+
     out.push({
       id,
-      label: String(r.display_name ?? r.displayName ?? r.name ?? id),
+      label: String(r.display_name ?? r.displayName ?? id),
       owner: String(r.owned_by ?? r.ownedBy ?? ''),
+      free,
+      inPrice,
+      outPrice,
       context: num(r.context_length) ?? num(r.context_window) ?? num(r.inputTokenLimit) ?? num(r.max_tokens) ?? 0,
       created: num(r.created) ?? num(r.created_at) ?? 0,
-      apiIn: pin === null ? null : pin * 1_000_000,
-      apiOut: pout === null ? null : pout * 1_000_000,
     });
   }
+
+  out.sort((a, b) =>
+    (Number(b.free) - Number(a.free)) ||
+    (b.context - a.context) ||
+    a.id.localeCompare(b.id)
+  );
   return out;
 }
 
-function parseGemini(data: unknown[]): ParsedRow[] {
-  const out: ParsedRow[] = [];
-  for (const r of data as Array<Record<string, unknown>>) {
-    const rawName = String(r.name ?? '').trim();
-    if (!rawName) continue;
-    const id = rawName.replace(/^models\//, '');
-    out.push({
-      id,
-      label: String(r.displayName ?? r.display_name ?? id),
-      owner: 'Google',
-      context: num(r.inputTokenLimit) ?? num(r.contextLength) ?? 0,
-      created: 0,
-      apiIn: null, apiOut: null,
-    });
-  }
-  return out;
-}
-
-function parseAnthropic(data: unknown[]): ParsedRow[] {
-  const out: ParsedRow[] = [];
-  for (const r of data as Array<Record<string, unknown>>) {
-    const id = String(r.id ?? r.model_id ?? '').trim();
-    if (!id) continue;
-    out.push({
-      id,
-      label: String(r.display_name ?? r.displayName ?? id),
-      owner: 'Anthropic',
-      context: num(r.context_window) ?? num(r.max_tokens) ?? 0,
-      created: num(r.created_at) ? Date.parse(String(r.created_at)) / 1000 : 0,
-      apiIn: null, apiOut: null,
-    });
-  }
-  return out;
-}
-
-function parseCohere(data: unknown[]): ParsedRow[] {
-  const out: ParsedRow[] = [];
-  for (const r of data as Array<Record<string, unknown>>) {
-    const id = String(r.name ?? r.model_id ?? r.id ?? '').trim();
-    if (!id) continue;
-    out.push({
-      id,
-      label: String(r.display_name ?? r.displayName ?? id),
-      owner: 'Cohere',
-      context: num(r.context_length) ?? num(r.contextLength) ?? 0,
-      created: 0,
-      apiIn: null, apiOut: null,
-    });
-  }
-  return out;
-}
-
-/* ── Main parser dispatcher ── */
-function parseBody(body: unknown, shape: Shape): ParsedRow[] {
-  const b = body as Record<string, unknown>;
-  let rows: unknown[] = [];
-  if (Array.isArray(b.data)) rows = b.data as unknown[];
-  else if (Array.isArray(b.models)) rows = b.models as unknown[];
-  else if (Array.isArray(body)) rows = body as unknown[];
-
-  switch (shape) {
-    case 'openai': return parseOpenAI(rows);
-    case 'gemini': return parseGemini(rows);
-    case 'anthropic': return parseAnthropic(rows);
-    case 'cohere': return parseCohere(rows);
-  }
-}
-
-/* ── Cache ── */
 function readCache(pid: string): ScanReport | null {
   try {
     const raw = localStorage.getItem(CACHE_PREFIX + pid);
@@ -366,7 +217,7 @@ function blank(pid: string, status: ScanStatus, message: string, endpoint = '', 
     models: [],
     total: 0, freeCount: 0, paidCount: 0, maxContext: 0,
     pricingKnown: false,
-    freeTier: FREE_TIER_PROVIDERS.has(pid),
+    freeTier: FREE_TIER.has(pid),
   };
 }
 
@@ -378,15 +229,17 @@ export async function scanProvider(pid: string, force = false): Promise<ScanRepo
   const cached = readCache(pid);
   if (cached && !force && cached.status === 'ok' && Date.now() - cached.scannedAt < TTL) return cached;
 
+  /* ✅ FIX: apiKey ko pehle resolve karo, early return if missing */
   let apiKey: string;
-  try { 
+  try {
     const loaded = await loadApiKey(pid);
     if (!loaded) return blank(pid, 'nokey', 'No saved key found for this provider.');
     apiKey = loaded;
-  } catch { 
+  } catch {
     return blank(pid, 'nokey', 'Failed to load API key from storage.');
   }
 
+  /* ✅ Pre-compute keyMask — ab kabhi null reference nahi hoga */
   const keyMask = maskKey(apiKey);
   const target = targetFor(pid, apiKey);
   if (!target) {
@@ -419,36 +272,14 @@ export async function scanProvider(pid: string, force = false): Promise<ScanRepo
       return r;
     }
 
-    const body = await res.json();
-    const parsed = parseBody(body, target.shape);
-    if (!parsed.length) {
+    const body = (await res.json()) as RawBody;
+    const models = parse(body, target.shape);
+    if (!models.length) {
       const r = blank(pid, 'error', 'Connected, but the provider returned an empty model list.', target.url, keyMask);
       r.latencyMs = latencyMs;
       writeCache(r);
       return r;
     }
-
-    /* ── Enrich with free/pricing intelligence ── */
-    const models: ScannedModel[] = parsed.map(p => {
-      const pricing = getModelPricing(pid, p.id, p.apiIn, p.apiOut);
-      const free = isModelFree(pid, p.id, pricing.in);
-      return {
-        id: p.id,
-        label: p.label,
-        owner: p.owner,
-        free,
-        inPrice: pricing.in,
-        outPrice: pricing.out,
-        context: p.context,
-        created: p.created,
-      };
-    });
-
-    models.sort((a, b) =>
-      (Number(b.free) - Number(a.free)) ||
-      (b.context - a.context) ||
-      a.id.localeCompare(b.id)
-    );
 
     const pricingKnown = models.some(m => m.inPrice !== null);
     const freeCount = models.filter(m => m.free).length;
@@ -457,7 +288,7 @@ export async function scanProvider(pid: string, force = false): Promise<ScanRepo
       providerId: pid,
       providerName: PROVIDER_REGISTRY[pid]?.displayName ?? pid,
       status: 'ok',
-      message: `Key verified · ${models.length} models discovered.`,
+      message: `Key verified · live inventory fetched.`,
       scannedAt: Date.now(),
       latencyMs,
       endpoint: target.url.split('?')[0],
@@ -468,7 +299,7 @@ export async function scanProvider(pid: string, force = false): Promise<ScanRepo
       paidCount: pricingKnown ? models.length - freeCount : 0,
       maxContext: models.reduce((m, x) => Math.max(m, x.context), 0),
       pricingKnown,
-      freeTier: FREE_TIER_PROVIDERS.has(pid),
+      freeTier: FREE_TIER.has(pid),
     };
     writeCache(report);
     return report;
@@ -477,6 +308,7 @@ export async function scanProvider(pid: string, force = false): Promise<ScanRepo
     const msg = aborted
       ? 'Scan timed out. Provider may be slow or unreachable.'
       : 'Browser blocked the request (CORS) or network failed. Key is still saved and usable.';
+    /* ✅ Use pre-computed keyMask, not raw key */
     const r = blank(pid, aborted ? 'error' : 'cors', msg, target.url, keyMask);
     r.latencyMs = Math.round(performance.now() - t0);
     writeCache(r);
@@ -486,7 +318,7 @@ export async function scanProvider(pid: string, force = false): Promise<ScanRepo
   }
 }
 
-/* ── Display helpers ── */
+/* ── display helpers ── */
 export function scanAgeLabel(r: ScanReport | null): string {
   if (!r) return 'never scanned';
   const m = Math.floor((Date.now() - r.scannedAt) / 60000);

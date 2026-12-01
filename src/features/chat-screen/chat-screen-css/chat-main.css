@@ -12,7 +12,6 @@
 }
 .main-panel.chat-active{background:transparent!important;box-shadow:none!important}
 
-/* ✅ Content header ke neeche se start — CONSTANT (header open/close se zero shift) */
 html .main-area .main-panel.chat-active .chat-screen,
 html .header-area.header-closed~.main-panel.chat-active .chat-screen{padding-top:36px!important}
 
@@ -44,7 +43,7 @@ html .header-area.header-closed~.main-panel.chat-active .chat-screen{padding-top
 .message-bubble p:first-child{margin-top:0}.message-bubble p:last-child{margin-bottom:0}
 .message-bubble ul,.message-bubble ol{margin:3px 0;padding-left:18px;color:var(--theme-bubble-ai-text);transition:color var(--theme-transition)}
 .message-bubble li{margin:1px 0}
-.message-bubble blockquote{border-left:2px solid var(--theme-text-muted);padding:3px 8px;margin:5px 0;background:var(--theme-surface);border-radius:0 3px 3px 0;font-size:.88em;color:var(--theme-text-secondary);transition:background-color var(--theme-transition),color var(--theme-transition),border-color var(--theme-transition)}
+.message-bubble blockquote{border-left:2px solid var(--theme-text-muted);padding:3px 8px;margin:5px 0;background:var(--theme-surface);border-radius:0 3px 3px 0;font-size:.88em;color:var(--theme-text-secondary);transition:background-color var(--theme-transition),border-color var(--theme-transition)}
 .message-bubble hr{border:none;border-top:1px solid var(--theme-border);margin:5px 0;transition:border-color var(--theme-transition)}
 .message-bubble strong{color:var(--theme-text-primary);transition:color var(--theme-transition)}
 .message-bubble em{color:var(--theme-text-secondary);transition:color var(--theme-transition)}
@@ -124,7 +123,6 @@ html .header-area.header-closed~.main-panel.chat-active .chat-screen{padding-top
 
 /* ==========================================================================
    SCROLL-TO-BOTTOM — input ke RIGHT edge pe, uske just ABOVE
-   JS transform se position → input close hone pe khud neeche glide
    ========================================================================== */
 .scroll-to-bottom-btn{
   position:fixed;top:0;left:0;
@@ -271,9 +269,8 @@ body.main-dark .mm-menu{
 .mh-providers-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
 
 /* ==========================================================================
-   ✅ CHAT MODE — input FIXED overlay, chat uske PEECHE scroll
-   Pehle input 'relative' (in-flow) tha → neeche jagah reserve karta tha
-   = woh "layer" jisme messages gayab ho jaate the. Ab woh nahi hai.
+   ✅ CHAT MODE — chat scroll area only. Input positioning ab
+   input-main.css + input-ui.ts own karte hain (koi override yahan NAHI)
    ========================================================================== */
 .main-panel.chat-active .chat-screen{
   background:var(--theme-bg)!important;
@@ -283,38 +280,47 @@ body.main-dark .mm-menu{
 }
 .main-panel.chat-active .chat-messages{
   background:transparent!important;
-  padding-bottom:130px!important;   /* last message input ke upar aa sake */
-}
-
-.main-panel.chat-active .input-container:not(.input-closed){
-  position:fixed!important;
-  bottom:16px!important;
-  left:50%!important;
-  right:auto!important;
-  top:auto!important;
-  transform:translateX(-50%)!important;
-  width:90%!important;
-  max-width:760px!important;
-  margin:0!important;
-  opacity:1!important;
-  z-index:100!important;
-  background:var(--input-match-bg)!important;
-  border:.5px solid var(--input-match-border)!important;
-  box-shadow:0 2px 14px rgba(0,0,0,.10)!important;
-  transition:background-color var(--theme-transition)!important;
-}
-.main-panel.chat-active .input-container:not(.input-closed):focus-within{
-  border-color:var(--theme-text-muted)!important;
-  background:var(--input-match-bg)!important;
-  box-shadow:0 0 0 1px var(--theme-selection),0 2px 14px rgba(0,0,0,.10)!important;
-}
-.main-panel.chat-active .input-container.input-closed{
-  background:transparent!important;
-  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
-  border:none!important;border-radius:0!important;
-  box-shadow:none!important;outline:none!important;
+  padding-bottom:130px!important;
 }
 .main-panel.chat-active .scroll-to-bottom-btn{background:var(--theme-surface)!important;backdrop-filter:blur(12px)!important;-webkit-backdrop-filter:blur(12px)!important;border:1px solid var(--theme-border)!important}
+
+/* ⚡ Input closed state — sirf transparency, position ko touch NAHI */
+html body .main-panel.chat-active .input-container.input-closed{
+  background:transparent!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  border:0!important;box-shadow:none!important;outline:0!important;
+}
+
+/* ⚡ SHADOW GUARANTEE — chat mode, highest specificity, no border ever */
+html body .main-panel.chat-active .input-container:not(.input-closed){
+  border:0!important;outline:0!important;
+  background:var(--input-match-bg)!important;
+  box-shadow:0 2px 10px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.05)!important;
+}
+html body .main-panel.chat-active .input-container:not(.input-closed):hover{
+  border:0!important;outline:0!important;
+  box-shadow:0 6px 22px rgba(0,0,0,.14),0 2px 8px rgba(0,0,0,.08)!important;
+}
+html body .main-panel.chat-active .input-container:not(.input-closed):focus-within{
+  border:0!important;outline:0!important;
+  background:var(--input-match-bg)!important;
+  box-shadow:0 8px 28px rgba(0,0,0,.16),0 3px 10px rgba(0,0,0,.09)!important;
+}
+html body.main-dark .main-panel.chat-active .input-container:not(.input-closed){
+  box-shadow:0 2px 12px rgba(0,0,0,.35),0 1px 4px rgba(0,0,0,.22)!important;
+}
+html body.main-dark .main-panel.chat-active .input-container:not(.input-closed):hover{
+  box-shadow:0 6px 24px rgba(0,0,0,.5),0 2px 10px rgba(0,0,0,.3)!important;
+}
+html body.main-dark .main-panel.chat-active .input-container:not(.input-closed):focus-within{
+  box-shadow:0 8px 30px rgba(0,0,0,.55),0 3px 12px rgba(0,0,0,.35)!important;
+}
+/* Textarea focus ring kill */
+html body .main-panel.chat-active .chat-input,
+html body .main-panel.chat-active .chat-input:focus,
+html body .main-panel.chat-active .chat-input:focus-visible{
+  border:0!important;outline:0!important;box-shadow:none!important;
+}
 
 .timeline-system.laser-shimmer-active .timeline-pillar{position:relative;overflow:hidden;background:var(--theme-surface)}
 .timeline-system.laser-shimmer-active .timeline-pillar::after{content:'';position:absolute;top:-100%;left:0;width:100%;height:15%;background:linear-gradient(180deg,transparent 0%,rgba(255,255,255,0) 20%,rgba(255,255,255,.9) 48%,#fff 50%,rgba(255,255,255,.9) 52%,rgba(255,255,255,0) 80%,transparent 100%);animation:pillarVerticalSweep 1.8s linear infinite;pointer-events:none;z-index:10}

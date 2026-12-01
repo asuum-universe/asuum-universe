@@ -1,6 +1,8 @@
 /**
- * model-hub-ui.ts — Model Hub (compact build)
- * Universe provider search · Live key scanner · Quick pop · HF local search
+ * model-hub-ui.ts — Model Hub + Universe Search + Key Scanner v3
+ * ✅ Fixed: bindMini/bindRemove defined BEFORE bindActions (TS order fix)
+ * ✅ Fixed: scanProvider key null-safety (line 475 fix)
+ * ✅ Fixed: Scan modal SVG sizing (no more giant icons)
  */
 import { saveApiKey, deleteApiKey, getAllSavedProviders } from '../../../core/crypto';
 import { PROVIDER_REGISTRY, detectProviderFromApiKey } from '../../../core/providers';
@@ -36,7 +38,7 @@ const I_ACTIVITY = svg('<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>', 1
 const I_REFRESH = svg('<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>', 1.9);
 const I_GLOBE = svg('<circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5c2.6 2.9 2.6 16.1 0 19M12 2.5c-2.6 2.9-2.6 16.1 0 19"/>', 1.7);
 const I_SPARK = svg('<path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z"/>', 1.7);
-const I_INFO = svg('<circle cx="12" cy="12" r="9.5"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="1.1" fill="currentColor" stroke="none"/>', 1.8);
+const I_INFO = svg('<circle cx="12" cy="12" r="9.5"/><line x1="12" y1="11" x2="12" y2="16.5"/><circle cx="12" cy="7.8" r="1.1" fill="currentColor" stroke="none"/>', 1.8);
 const I_MAX = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.6" y="1.6" width="8.8" height="8.8" rx="1.6"/></svg>';
 const I_RESTORE = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3.6" y="1.6" width="6.8" height="6.8" rx="1.4"/><path d="M8.4 10.4H3a1.4 1.4 0 0 1-1.4-1.4V3.6"/></svg>';
 const I_CLOSE = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="2.6" y1="2.6" x2="9.4" y2="9.4"/><line x1="9.4" y1="2.6" x2="2.6" y2="9.4"/></svg>';
@@ -80,7 +82,7 @@ const isLive = (d: DownloadItem): boolean => d.status === 'downloading' || d.sta
 const chip = (i: string, l: string, mono = false): string => `<span class="mh-meta-chip${mono ? ' mono' : ''}">${i}<span>${esc(l)}</span></span>`;
 const badge = (l: string): string => `<span class="mh-shell"><span class="mh-shell-ico">${I_CHECK}</span><span class="mh-shell-txt">${esc(l)}</span></span>`;
 const fmtDl = (n: number): string => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n);
-const head = (l: string, meta = '', cls = ''): string => `<div class="mh-section-head${cls ? ' ' + cls : ''}"><span class="mh-providers-label">${l}</span><span class="mh-section-line"></span>${meta}</div>`;
+const head = (l: string, m = '', c = ''): string => `<div class="mh-section-head${c ? ' ' + c : ''}"><span class="mh-providers-label">${l}</span><span class="mh-section-line"></span>${m}</div>`;
 const hueOf = (s: string): number => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; };
 const ago = (ms: number | null): string => { if (ms === null) return 'not synced'; const m = Math.floor(ms / 60000); if (m < 1) return 'just now'; if (m < 60) return `${m}m ago`; const h = Math.floor(m / 60); return h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`; };
 
@@ -107,13 +109,13 @@ let qEl: HTMLElement | null = null, qOpen = false, qPinned = false, qWired = fal
 let qOpenT: ReturnType<typeof setTimeout> | null = null, qCloseT: ReturnType<typeof setTimeout> | null = null;
 let qPick: ((t: string) => void) | null = null, qOpenFull: (() => void) | null = null;
 const Q_IN = 0, Q_OUT = 70;
+let scanPid = '', scanQ = '', scanF: ModelFilter = 'all', scanBusy = false;
 
 /* ── QUICK POP ── */
 function ensureQuick(): HTMLElement {
   if (qEl && document.body.contains(qEl)) return qEl;
   const p = document.createElement('div');
-  p.id = 'mhQuickPop'; p.className = 'mh-quick-pop';
-  p.setAttribute('role', 'menu'); p.setAttribute('aria-label', 'Model Hub sections');
+  p.id = 'mhQuickPop'; p.className = 'mh-quick-pop'; p.setAttribute('role', 'menu'); p.setAttribute('aria-label', 'Model Hub sections');
   p.innerHTML = ([['keys', I_KEY, 'API Keys'], ['local', I_CPU, 'Local Models'], ['active', I_SHIELD, 'Connected']] as const)
     .map(([t, i, l]) => `<button class="mh-quick-item" type="button" role="menuitem" data-hub-tab="${t}">${i}<span class="mh-quick-label">${l}</span><span class="mh-quick-badge zero" data-quick-count="${t}">0</span></button>`).join('');
   document.body.appendChild(p); qEl = p; return p;
@@ -121,10 +123,7 @@ function ensureQuick(): HTMLElement {
 function syncQuickCounts(): void {
   if (!qEl) return;
   const k = savedIds.length, l = getInstalledModels().length, map: Record<string, number> = { keys: k, local: l, active: k + l };
-  qa<HTMLElement>(qEl, '[data-quick-count]').forEach(n => {
-    const v = map[n.getAttribute('data-quick-count') ?? ''] ?? 0;
-    n.textContent = v > 99 ? '99+' : String(v); n.classList.toggle('zero', v === 0);
-  });
+  qa<HTMLElement>(qEl, '[data-quick-count]').forEach(n => { const v = map[n.getAttribute('data-quick-count') ?? ''] ?? 0; n.textContent = v > 99 ? '99+' : String(v); n.classList.toggle('zero', v === 0); });
 }
 function positionQuick(): void {
   const p = qEl, b = hubBtn(); if (!p || !b) return;
@@ -139,20 +138,15 @@ function positionQuick(): void {
   }
   p.classList.add('below');
   const sr = sbNode()?.getBoundingClientRect(), w = Math.max(180, Math.round(sr ? sr.width : 208) - 10);
-  p.style.width = `${w}px`;
-  const h = p.offsetHeight || 124;
+  p.style.width = `${w}px`; const h = p.offsetHeight || 124;
   let left = (sr ? sr.left : r.left) + 5; if (left + w > VW - 10) left = Math.max(10, VW - w - 10);
   let top = r.bottom + 6; if (top + h > VH - 10) top = Math.max(10, r.top - h - 6);
   p.style.left = `${Math.round(left)}px`; p.style.top = `${Math.round(top)}px`;
 }
-function clearQT(): void {
-  if (qOpenT !== null) { clearTimeout(qOpenT); qOpenT = null; }
-  if (qCloseT !== null) { clearTimeout(qCloseT); qCloseT = null; }
-}
+function clearQT(): void { if (qOpenT !== null) { clearTimeout(qOpenT); qOpenT = null; } if (qCloseT !== null) { clearTimeout(qCloseT); qCloseT = null; } }
 function openQuick(): void {
   if (overlayRef?.classList.contains('open')) return;
-  const b = hubBtn(); if (!b) return;
-  const p = ensureQuick(); clearQT(); syncQuickCounts(); qOpen = true;
+  const b = hubBtn(); if (!b) return; const p = ensureQuick(); clearQT(); syncQuickCounts(); qOpen = true;
   b.classList.add('mh-quick-active'); b.setAttribute('aria-expanded', 'true'); positionQuick();
   requestAnimationFrame(() => { p.classList.add('open'); positionQuick(); });
 }
@@ -166,41 +160,14 @@ function wireQuick(onPick: (t: string) => void, onFull: () => void): void {
   document.addEventListener('click', (e: MouseEvent) => {
     const t = el(e.target); if (!t) return;
     if (t.closest('#sidebarToggle,.sb-toggle-btn')) { closeQuick(true); return; }
-    if (t.closest('#modelHubBtn')) {
-      if (t.closest('.mh-ring-box')) return;
-      e.preventDefault(); e.stopPropagation();
-      if (qOpen && qPinned) closeQuick(true); else { qPinned = true; openQuick(); } return;
-    }
-    const item = t.closest('.mh-quick-item');
-    if (item) { e.preventDefault(); e.stopPropagation(); const tab = item.getAttribute('data-hub-tab') ?? 'keys'; closeQuick(true); qPick?.(tab); return; }
+    if (t.closest('#modelHubBtn')) { if (t.closest('.mh-ring-box')) return; e.preventDefault(); e.stopPropagation(); if (qOpen && qPinned) closeQuick(true); else { qPinned = true; openQuick(); } return; }
+    const item = t.closest('.mh-quick-item'); if (item) { e.preventDefault(); e.stopPropagation(); closeQuick(true); qPick?.(item.getAttribute('data-hub-tab') ?? 'keys'); return; }
     if (qOpen && !t.closest('#mhQuickPop')) closeQuick(true);
   }, true);
-  document.addEventListener('dblclick', (e: MouseEvent) => {
-    const t = el(e.target); if (!t || !t.closest('#modelHubBtn') || t.closest('.mh-ring-box')) return;
-    e.preventDefault(); e.stopPropagation(); closeQuick(true); qOpenFull?.();
-  }, true);
-  document.addEventListener('mouseover', (e: MouseEvent) => {
-    const t = el(e.target); if (!t) return;
-    if (t.closest('#mhQuickPop')) { if (qCloseT !== null) { clearTimeout(qCloseT); qCloseT = null; } return; }
-    if (!t.closest('#modelHubBtn') || !railMode()) return;
-    if (qCloseT !== null) { clearTimeout(qCloseT); qCloseT = null; }
-    if (qOpen) return;
-    qOpenT = setTimeout(() => { qOpenT = null; openQuick(); }, Q_IN);
-  }, true);
-  document.addEventListener('mouseout', (e: MouseEvent) => {
-    const t = el(e.target); if (!t) return;
-    if (!t.closest('#modelHubBtn') && !t.closest('#mhQuickPop')) return;
-    const rel = el(e.relatedTarget);
-    if (rel && (rel.closest('#modelHubBtn') || rel.closest('#mhQuickPop'))) return;
-    if (qOpenT !== null) { clearTimeout(qOpenT); qOpenT = null; }
-    if (!qOpen || qPinned) return;
-    qCloseT = setTimeout(() => { qCloseT = null; closeQuick(); }, Q_OUT);
-  }, true);
-  document.addEventListener('touchstart', (e: TouchEvent) => {
-    const t = el(e.target); if (!t || !qOpen) return;
-    if (t.closest('#mhQuickPop') || t.closest('#modelHubBtn')) return;
-    closeQuick(true);
-  }, { capture: true, passive: true });
+  document.addEventListener('dblclick', (e: MouseEvent) => { const t = el(e.target); if (!t || !t.closest('#modelHubBtn') || t.closest('.mh-ring-box')) return; e.preventDefault(); e.stopPropagation(); closeQuick(true); qOpenFull?.(); }, true);
+  document.addEventListener('mouseover', (e: MouseEvent) => { const t = el(e.target); if (!t) return; if (t.closest('#mhQuickPop')) { if (qCloseT !== null) { clearTimeout(qCloseT); qCloseT = null; } return; } if (!t.closest('#modelHubBtn') || !railMode()) return; if (qCloseT !== null) { clearTimeout(qCloseT); qCloseT = null; } if (qOpen) return; qOpenT = setTimeout(() => { qOpenT = null; openQuick(); }, Q_IN); }, true);
+  document.addEventListener('mouseout', (e: MouseEvent) => { const t = el(e.target); if (!t) return; if (!t.closest('#modelHubBtn') && !t.closest('#mhQuickPop')) return; const rel = el(e.relatedTarget); if (rel && (rel.closest('#modelHubBtn') || rel.closest('#mhQuickPop'))) return; if (qOpenT !== null) { clearTimeout(qOpenT); qOpenT = null; } if (!qOpen || qPinned) return; qCloseT = setTimeout(() => { qCloseT = null; closeQuick(); }, Q_OUT); }, true);
+  document.addEventListener('touchstart', (e: TouchEvent) => { const t = el(e.target); if (!t || !qOpen) return; if (t.closest('#mhQuickPop') || t.closest('#modelHubBtn')) return; closeQuick(true); }, { capture: true, passive: true });
   document.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Escape' && qOpen) closeQuick(true); }, true);
   window.addEventListener('resize', () => { if (!qOpen) return; if (sbMobile() || railMode() || qPinned) positionQuick(); else closeQuick(true); }, { passive: true });
   window.addEventListener('scroll', () => { if (qOpen) closeQuick(true); }, { capture: true, passive: true });
@@ -208,63 +175,37 @@ function wireQuick(onPick: (t: string) => void, onFull: () => void): void {
 
 /* ── INIT ── */
 export function initializeModelHubUI(): void {
-  const ov = document.getElementById('mhOverlay'), md = document.getElementById('mhModal');
-  const ct = document.getElementById('mhContent'), btn = document.getElementById('modelHubBtn');
+  const ov = document.getElementById('mhOverlay'), md = document.getElementById('mhModal'), ct = document.getElementById('mhContent'), btn = document.getElementById('modelHubBtn');
   if (ov && md && ct && btn) setup(ov, md, ct, btn); else buildFromScratch();
 }
 function buildFromScratch(): void {
   document.querySelectorAll('#mhOverlay').forEach(n => n.remove());
   let btn = document.getElementById('modelHubBtn') as HTMLButtonElement | null;
-  if (!btn) {
-    btn = document.createElement('button');
-    btn.id = 'modelHubBtn'; btn.type = 'button'; btn.className = 'sb-action-btn model-hub-btn'; btn.title = 'Model Hub';
-    btn.innerHTML = `<svg class="sb-icon-hub" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg><span class="sb-btn-text">Model Hub</span>`;
-    (document.querySelector('.sb-middle') || document.querySelector('.sidebar-content') || document.body).appendChild(btn);
-  }
-  const ov = document.createElement('div');
-  ov.id = 'mhOverlay'; ov.className = 'mh-overlay';
-  ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'Model Hub');
+  if (!btn) { btn = document.createElement('button'); btn.id = 'modelHubBtn'; btn.type = 'button'; btn.className = 'sb-action-btn model-hub-btn'; btn.title = 'Model Hub'; btn.innerHTML = `<svg class="sb-icon-hub" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg><span class="sb-btn-text">Model Hub</span>`; (document.querySelector('.sb-middle') || document.querySelector('.sidebar-content') || document.body).appendChild(btn); }
+  const ov = document.createElement('div'); ov.id = 'mhOverlay'; ov.className = 'mh-overlay'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'Model Hub');
   const md = document.createElement('div'); md.id = 'mhModal'; md.className = 'mh-modal';
-  md.innerHTML = `<div class="mh-titlebar"><div class="mh-titlebar-left"><div class="mh-titlebar-logo">${I_HUB}</div><span class="mh-titlebar-text">Model Hub</span><span class="mh-titlebar-sub">BYOK</span></div><div class="mh-win-controls"><button class="mh-win-btn" type="button" id="mhMaxBtn" title="Maximize" aria-label="Maximize">${I_MAX}</button><button class="mh-win-btn mh-close" type="button" id="mhCloseBtn" title="Close" aria-label="Close">${I_CLOSE}</button></div></div>
-    <div class="mh-tabs-bar" role="tablist"><button class="mh-tab active" type="button" role="tab" aria-selected="true" data-tab="keys">${I_KEY}<span>API Keys</span></button><button class="mh-tab" type="button" role="tab" aria-selected="false" data-tab="local">${I_CPU}<span>Local Models</span></button><button class="mh-tab" type="button" role="tab" aria-selected="false" data-tab="active">${I_SHIELD}<span>Connected</span><span class="mh-tab-count zero">0</span></button></div>
-    <div id="mhContent" class="mh-content"></div>`;
-  ov.appendChild(md); document.body.appendChild(ov);
-  setup(ov, md, md.querySelector('#mhContent') as HTMLElement, btn);
+  md.innerHTML = `<div class="mh-titlebar"><div class="mh-titlebar-left"><div class="mh-titlebar-logo">${I_HUB}</div><span class="mh-titlebar-text">Model Hub</span><span class="mh-titlebar-sub">BYOK</span></div><div class="mh-win-controls"><button class="mh-win-btn" type="button" id="mhMaxBtn" title="Maximize" aria-label="Maximize">${I_MAX}</button><button class="mh-win-btn mh-close" type="button" id="mhCloseBtn" title="Close" aria-label="Close">${I_CLOSE}</button></div></div><div class="mh-tabs-bar" role="tablist"><button class="mh-tab active" type="button" role="tab" aria-selected="true" data-tab="keys">${I_KEY}<span>API Keys</span></button><button class="mh-tab" type="button" role="tab" aria-selected="false" data-tab="local">${I_CPU}<span>Local Models</span></button><button class="mh-tab" type="button" role="tab" aria-selected="false" data-tab="active">${I_SHIELD}<span>Connected</span><span class="mh-tab-count zero">0</span></button></div><div id="mhContent" class="mh-content"></div>`;
+  ov.appendChild(md); document.body.appendChild(ov); setup(ov, md, md.querySelector('#mhContent') as HTMLElement, btn);
 }
 
 function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, openBtn: HTMLElement): void {
-  if (initialized) return;
-  initialized = true; contentRef = content; overlayRef = overlay;
+  if (initialized) return; initialized = true; contentRef = content; overlayRef = overlay;
   initializeDownloadTray(); void initDownloadManager();
   toastEl = document.querySelector('.mh-toast');
-  if (!toastEl) {
-    toastEl = document.createElement('div'); toastEl.className = 'mh-toast';
-    toastEl.setAttribute('role', 'status'); toastEl.setAttribute('aria-live', 'polite');
-    document.body.appendChild(toastEl);
-  }
-  const setTab = (tab: string): void => qa<HTMLElement>(modal, '.mh-tab').forEach(x => {
-    const on = x.getAttribute('data-tab') === tab;
-    x.classList.toggle('active', on); x.setAttribute('aria-selected', on ? 'true' : 'false');
-  });
-  const openAt = async (tab: string): Promise<void> => {
-    curTab = tab; setTab(tab); overlay.classList.add('open');
-    await refreshSaved(); device = await getOrAnalyzeDevice(); render();
-  };
+  if (!toastEl) { toastEl = document.createElement('div'); toastEl.className = 'mh-toast'; toastEl.setAttribute('role', 'status'); toastEl.setAttribute('aria-live', 'polite'); document.body.appendChild(toastEl); }
+
+  const setTab = (tab: string): void => qa<HTMLElement>(modal, '.mh-tab').forEach(x => { const on = x.getAttribute('data-tab') === tab; x.classList.toggle('active', on); x.setAttribute('aria-selected', on ? 'true' : 'false'); });
+  const openAt = async (tab: string): Promise<void> => { curTab = tab; setTab(tab); overlay.classList.add('open'); await refreshSaved(); device = await getOrAnalyzeDevice(); render(); };
   const close = (): void => { overlay.classList.remove('open'); detach(); };
   openBtn.setAttribute('aria-haspopup', 'menu'); openBtn.setAttribute('aria-expanded', 'false');
   wireQuick(t => { void openAt(t); }, () => { void openAt(curTab); });
   q<HTMLButtonElement>(modal, '.mh-close')?.addEventListener('click', close);
   const mx = q<HTMLButtonElement>(modal, '#mhMaxBtn');
-  if (mx) mx.onclick = () => {
-    const full = modal.classList.toggle('full');
-    mx.innerHTML = full ? I_RESTORE : I_MAX; mx.title = full ? 'Restore' : 'Maximize'; mx.setAttribute('aria-label', mx.title);
-  };
+  if (mx) mx.onclick = () => { const full = modal.classList.toggle('full'); mx.innerHTML = full ? I_RESTORE : I_MAX; mx.title = full ? 'Restore' : 'Maximize'; mx.setAttribute('aria-label', mx.title); };
   overlay.onclick = e => { if (e.target === overlay) close(); };
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && overlay.classList.contains('open')) close(); });
-  qa<HTMLElement>(modal, '.mh-tab').forEach(t => t.addEventListener('click', async () => {
-    curTab = t.getAttribute('data-tab') || 'keys'; setTab(curTab); await refreshSaved(); render();
-  }));
-  void refreshSaved().then(() => { render(); console.log('✅ Model Hub Ready (universe + scanner)'); });
+  qa<HTMLElement>(modal, '.mh-tab').forEach(t => t.addEventListener('click', async () => { curTab = t.getAttribute('data-tab') || 'keys'; setTab(curTab); await refreshSaved(); render(); }));
+  void refreshSaved().then(() => { render(); console.log('✅ Model Hub Ready (scanner v3)'); });
 
   async function refreshSaved(): Promise<void> {
     try { savedIds = await getAllSavedProviders(); } catch { savedIds = []; }
@@ -274,13 +215,9 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
   }
   function detach(): void { if (dlUnsub) { dlUnsub(); dlUnsub = null; } }
   function render(): void {
-    detach();
-    content.innerHTML = curTab === 'keys' ? buildKeys() : curTab === 'local' ? buildLocal() : buildActive();
+    detach(); content.innerHTML = curTab === 'keys' ? buildKeys() : curTab === 'local' ? buildLocal() : buildActive();
     bind(content); content.scrollTop = 0;
-    if (curTab === 'local' || curTab === 'active') dlUnsub = onDownloadsChange(() => {
-      if (curTab === 'local') syncLocal(content); else syncConnected(content);
-      void refreshSaved();
-    });
+    if (curTab === 'local' || curTab === 'active') dlUnsub = onDownloadsChange(() => { if (curTab === 'local') syncLocal(content); else syncConnected(content); void refreshSaved(); });
   }
 
   /* ══ UNIVERSE SEARCH ══ */
@@ -293,56 +230,45 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
     const root = contentRef; if (!root) return;
     const grid = q<HTMLElement>(root, '#mhProvGrid'), stat = q<HTMLElement>(root, '#mhProvStat'), meta = q<HTMLElement>(root, '#mhProvMeta');
     if (!grid) return;
-    if (uniLoading && !uniList.length) { grid.innerHTML = `<div class="mh-prov-loading"><span class="mh-spinner"></span><span>Discovering providers across the universe…</span></div>`; if (stat) stat.textContent = 'Syncing'; return; }
-    if (!uniList.length) { grid.innerHTML = `<div class="mh-search-empty">Could not reach the provider index. Check your connection, then hit refresh.</div>`; if (stat) stat.textContent = 'Offline'; return; }
+    if (uniLoading && !uniList.length) { grid.innerHTML = `<div class="mh-prov-loading"><span class="mh-spinner"></span><span>Discovering providers…</span></div>`; if (stat) stat.textContent = 'Syncing'; return; }
+    if (!uniList.length) { grid.innerHTML = `<div class="mh-search-empty">Could not reach provider index.</div>`; if (stat) stat.textContent = 'Offline'; return; }
     const list = searchUniverseProviders(uniQuery, uniList, uniFilter);
-    if (meta) meta.textContent = `${list.length} / ${uniList.length}`;
-    if (stat) stat.textContent = ago(providerCacheAge());
-    grid.innerHTML = list.length ? list.map(provCard).join('') : `<div class="mh-search-empty">No provider matches “${esc(uniQuery)}”. Try “claude”, “llama”, “image” or clear the filter.</div>`;
+    if (meta) meta.textContent = `${list.length} / ${uniList.length}`; if (stat) stat.textContent = ago(providerCacheAge());
+    grid.innerHTML = list.length ? list.map(provCard).join('') : `<div class="mh-search-empty">No match for "${esc(uniQuery)}".</div>`;
   }
-  async function ensureUniverse(force = false): Promise<void> {
-    if (uniLoading) return;
-    uniLoading = true; uniTried = true; paintProviders();
-    try { uniList = await loadUniverseProviders(force); } finally { uniLoading = false; paintProviders(); }
-  }
+  async function ensureUniverse(force = false): Promise<void> { if (uniLoading) return; uniLoading = true; uniTried = true; paintProviders(); try { uniList = await loadUniverseProviders(force); } finally { uniLoading = false; paintProviders(); } }
 
   /* ══ API KEYS TAB ══ */
   function buildKeys(): string {
     const total = Object.keys(PROVIDER_REGISTRY).length;
-    return `<div class="mh-paste-section"><div class="mh-paste-head"><span class="mh-paste-ico">${I_KEY}</span><div class="mh-paste-txt"><h3>Paste any API key</h3><p>Auto-detected for ${total} providers · scanned live after connect.</p></div></div><div class="mh-paste-row"><div class="mh-input-wrap"><input type="password" id="universalKeyInput" class="mh-universal-input" placeholder="Paste your API key here" autocomplete="off" spellcheck="false" aria-label="API key"><button type="button" id="eyeToggleBtn" class="mh-eye-btn" title="Show key">${I_EYE_OPEN}</button></div><button id="universalConnectBtn" class="mh-btn mh-btn-go" type="button" disabled>${I_LINK_OFF}<span>Connect</span></button></div><div id="universalDetected" class="mh-detected-badge"></div><div class="mh-custom-fields" id="customFieldsRow"><input type="text" id="customName" class="mh-custom-name-input" placeholder="Provider name" autocomplete="off" spellcheck="false"><input type="url" id="customBaseUrl" class="mh-custom-url-input" placeholder="Base URL (https://api.provider.com/v1)" autocomplete="off" spellcheck="false"></div></div>
-    <div class="mh-prov-head"><span class="mh-providers-label">${I_GLOBE}<span>Universe Provider Search</span></span><span class="mh-section-line"></span><span class="mh-prov-sync" id="mhProvStat">—</span><button class="mh-prov-refresh" type="button" id="mhProvRefresh" title="Refresh provider index" aria-label="Refresh provider index">${I_REFRESH}</button></div>
-    <div class="mh-search-section mh-prov-search"><div class="mh-search-wrap"><span class="mh-search-icon">${I_SEARCH}</span><input type="text" id="mhProvSearch" class="mh-search-input" placeholder="Search any provider or model — claude, llama, qwen, image…" autocomplete="off" spellcheck="false" aria-label="Search providers"><span class="mh-search-status" id="mhProvMeta"></span></div><div class="mh-prov-filters" role="group" aria-label="Provider filters"><button class="mh-prov-chip${uniFilter === 'all' ? ' on' : ''}" type="button" data-prov-filter="all">All</button><button class="mh-prov-chip${uniFilter === 'direct' ? ' on' : ''}" type="button" data-prov-filter="direct">${I_KEY}<span>Direct key</span></button><button class="mh-prov-chip${uniFilter === 'free' ? ' on' : ''}" type="button" data-prov-filter="free">${I_SPARK}<span>Free models</span></button></div><div class="mh-cards-grid mh-prov-grid" id="mhProvGrid"></div></div>`;
+    return `<div class="mh-paste-section"><div class="mh-paste-head"><span class="mh-paste-ico">${I_KEY}</span><div class="mh-paste-txt"><h3>Paste any API key</h3><p>Auto-detected for ${total} providers.</p></div></div><div class="mh-paste-row"><div class="mh-input-wrap"><input type="password" id="universalKeyInput" class="mh-universal-input" placeholder="Paste your API key here" autocomplete="off" spellcheck="false" aria-label="API key"><button type="button" id="eyeToggleBtn" class="mh-eye-btn" title="Show key">${I_EYE_OPEN}</button></div><button id="universalConnectBtn" class="mh-btn mh-btn-go" type="button" disabled>${I_LINK_OFF}<span>Connect</span></button></div><div id="universalDetected" class="mh-detected-badge"></div><div class="mh-custom-fields" id="customFieldsRow"><input type="text" id="customName" class="mh-custom-name-input" placeholder="Provider name" autocomplete="off" spellcheck="false"><input type="url" id="customBaseUrl" class="mh-custom-url-input" placeholder="Base URL (https://api.provider.com/v1)" autocomplete="off" spellcheck="false"></div></div>
+    <div class="mh-prov-head"><span class="mh-providers-label">${I_GLOBE}<span>Universe Provider Search</span></span><span class="mh-section-line"></span><span class="mh-prov-sync" id="mhProvStat">—</span><button class="mh-prov-refresh" type="button" id="mhProvRefresh" title="Refresh">${I_REFRESH}</button></div>
+    <div class="mh-search-section mh-prov-search"><div class="mh-search-wrap"><span class="mh-search-icon">${I_SEARCH}</span><input type="text" id="mhProvSearch" class="mh-search-input" placeholder="Search providers — claude, llama, qwen…" autocomplete="off" spellcheck="false"><span class="mh-search-status" id="mhProvMeta"></span></div><div class="mh-prov-filters" role="group"><button class="mh-prov-chip${uniFilter === 'all' ? ' on' : ''}" type="button" data-prov-filter="all">All</button><button class="mh-prov-chip${uniFilter === 'direct' ? ' on' : ''}" type="button" data-prov-filter="direct">${I_KEY}<span>Direct key</span></button><button class="mh-prov-chip${uniFilter === 'free' ? ' on' : ''}" type="button" data-prov-filter="free">${I_SPARK}<span>Free models</span></button></div><div class="mh-cards-grid mh-prov-grid" id="mhProvGrid"></div></div>`;
   }
 
   /* ══ CONNECTED TAB ══ */
-  const dlCard = (d: DownloadItem): string => {
-    const pct = Math.round(d.progress * 100), paused = d.status === 'paused';
-    return `<div class="mh-card" data-dl-card="${esc(d.id)}" data-status="${d.status}"><div class="mh-logo">${I_DOWNLOAD}</div><div class="mh-info"><p class="mh-name">${esc(d.name)}</p><div class="mh-mini-track"><div class="mh-mini-fill" data-dl-fill style="width:${pct}%"></div></div><div class="mh-meta-row"><span class="mh-meta-chip">${I_HASH}<span data-dl-pct>${paused ? 'Paused' : `${pct}%`}</span></span>${chip(I_DOWNLOAD, d.sizeLabel)}</div></div><div class="mh-actions"><button class="mh-install-btn" data-mini-pause="${esc(d.id)}" title="${paused ? 'Resume' : 'Pause'}">${paused ? I_PLAY : I_PAUSE}</button><button class="mh-install-btn cancel" data-mini-cancel="${esc(d.id)}" title="Cancel and delete">${I_X}</button></div></div>`;
-  };
-  const instCard = (id: string, name: string, size: string): string =>
-    `<div class="mh-card mh-active-card" data-installed-card="${esc(id)}"><div class="mh-logo">${I_CPU}</div><div class="mh-info"><p class="mh-name">${esc(name)}</p><div class="mh-meta-row">${chip(I_DOWNLOAD, size)}${chip(I_CHECK, 'On device')}${chip(I_LOCK, 'Private')}</div></div><div class="mh-actions">${badge('Ready')}<button class="mh-btn mh-btn-rm mh-btn-icon" data-remove-model="${esc(id)}" title="Remove model">${I_TRASH}</button></div></div>`;
+  const dlCard = (d: DownloadItem): string => { const pct = Math.round(d.progress * 100), paused = d.status === 'paused'; return `<div class="mh-card" data-dl-card="${esc(d.id)}" data-status="${d.status}"><div class="mh-logo">${I_DOWNLOAD}</div><div class="mh-info"><p class="mh-name">${esc(d.name)}</p><div class="mh-mini-track"><div class="mh-mini-fill" data-dl-fill style="width:${pct}%"></div></div><div class="mh-meta-row"><span class="mh-meta-chip">${I_HASH}<span data-dl-pct>${paused ? 'Paused' : `${pct}%`}</span></span>${chip(I_DOWNLOAD, d.sizeLabel)}</div></div><div class="mh-actions"><button class="mh-install-btn" data-mini-pause="${esc(d.id)}" title="${paused ? 'Resume' : 'Pause'}">${paused ? I_PLAY : I_PAUSE}</button><button class="mh-install-btn cancel" data-mini-cancel="${esc(d.id)}" title="Cancel">${I_X}</button></div></div>`; };
+  const instCard = (id: string, name: string, size: string): string => `<div class="mh-card mh-active-card" data-installed-card="${esc(id)}"><div class="mh-logo">${I_CPU}</div><div class="mh-info"><p class="mh-name">${esc(name)}</p><div class="mh-meta-row">${chip(I_DOWNLOAD, size)}${chip(I_CHECK, 'On device')}${chip(I_LOCK, 'Private')}</div></div><div class="mh-actions">${badge('Ready')}<button class="mh-btn mh-btn-rm mh-btn-icon" data-remove-model="${esc(id)}" title="Remove">${I_TRASH}</button></div></div>`;
 
   function connCard(pid: string): string {
     const c = CARDS.find(x => x.id === pid), uni = uniList.find(p => p.registryId === pid || p.id === pid);
     const icon = c ? c.icon : uni ? glyph(uni) : fallbackIcon();
     const rep = getCachedScan(pid);
     let row: string;
-    if (rep && rep.status === 'ok') {
-      row = `<div class="mh-meta-row mh-scan-row">${chip(I_CPU, `${rep.total} models`)}${rep.freeCount ? `<span class="mh-prov-free">${I_SPARK}<span>${rep.freeCount} free</span></span>` : ''}${chip(I_HASH, ctxLabel(rep.maxContext) + ' ctx')}${chip(I_ACTIVITY, rep.latencyMs + 'ms')}<span class="mh-scan-age">${esc(scanAgeLabel(rep))}</span></div>`;
-    } else if (rep) {
-      const lbl = rep.status === 'cors' ? 'Scan blocked (CORS)' : rep.status === 'invalid' ? 'Key rejected' : 'Scan failed';
-      row = `<div class="mh-meta-row mh-scan-row"><span class="mh-scan-warn">${I_ALERT}<span>${lbl}</span></span><span class="mh-scan-age">${esc(scanAgeLabel(rep))}</span></div>`;
-    } else row = `<div class="mh-meta-row mh-scan-row"><span class="mh-scan-age">Not scanned yet</span></div>`;
-    return `<div class="mh-card mh-active-card mh-conn-card" data-conn-card="${esc(pid)}"><div class="mh-logo">${icon}</div><div class="mh-info"><p class="mh-name">${esc(displayName(pid))}</p><div class="mh-meta-row">${chip(I_LOCK, 'Encrypted')}${pid.startsWith('custom_') ? chip(I_SERVER, 'Custom') : chip(I_CHECK, 'Auto')}${chip(I_HASH, pid, true)}</div>${row}</div><div class="mh-actions"><button class="mh-btn mh-btn-rm mh-scan-details" type="button" data-scan-details="${esc(pid)}">${I_INFO}<span>Details…</span></button><button class="mh-btn mh-btn-rm mh-btn-icon" type="button" data-d="${esc(pid)}" title="Disconnect">${I_TRASH}</button></div></div>`;
+    if (rep && rep.status === 'ok') row = `<div class="mh-meta-row mh-scan-row">${chip(I_CPU, `${rep.total} models`)}${rep.freeCount ? `<span class="mh-prov-free">${I_SPARK}<span>${rep.freeCount} free</span></span>` : ''}${chip(I_HASH, ctxLabel(rep.maxContext) + ' ctx')}${chip(I_ACTIVITY, rep.latencyMs + 'ms')}<span class="mh-scan-age">${esc(scanAgeLabel(rep))}</span></div>`;
+    else if (rep) { const lbl = rep.status === 'cors' ? 'CORS blocked' : rep.status === 'invalid' ? 'Key rejected' : 'Scan failed'; row = `<div class="mh-meta-row mh-scan-row"><span class="mh-scan-warn">${I_ALERT}<span>${lbl}</span></span><span class="mh-scan-age">${esc(scanAgeLabel(rep))}</span></div>`; }
+    else row = `<div class="mh-meta-row mh-scan-row"><span class="mh-scan-age">Not scanned</span></div>`;
+    return `<div class="mh-card mh-active-card mh-conn-card" data-conn-card="${esc(pid)}"><div class="mh-logo">${icon}</div><div class="mh-info"><p class="mh-name">${esc(displayName(pid))}</p><div class="mh-meta-row">${chip(I_LOCK, 'Encrypted')}${pid.startsWith('custom_') ? chip(I_SERVER, 'Custom') : chip(I_CHECK, 'Auto')}${chip(I_HASH, pid, true)}</div>${row}</div><div class="mh-actions"><button class="mh-btn mh-btn-rm mh-scan-details" type="button" data-scan-details="${esc(pid)}">${I_INFO}<span>Details</span></button><button class="mh-btn mh-btn-rm mh-btn-icon" type="button" data-d="${esc(pid)}" title="Disconnect">${I_TRASH}</button></div></div>`;
   }
+
   function buildActive(): string {
-    const models = getInstalledModels(), live = getDownloads().filter(isLive);
-    let h = '';
+    const models = getInstalledModels(), live = getDownloads().filter(isLive); let h = '';
     if (live.length) h += `<div class="mh-section-head" data-section="downloading"><span class="mh-providers-label">Downloading</span><span class="mh-section-line"></span><span class="mh-section-meta" data-dl-count>${live.length}</span></div><div class="mh-cards-grid" data-dl-grid>` + live.map(dlCard).join('') + '</div>';
-    if (models.length) h += `<div class="mh-section-head mh-section-gap" data-section="installed"><span class="mh-providers-label">Installed models</span><span class="mh-section-line"></span><span class="mh-section-meta" data-installed-count>${models.length}</span></div><div class="mh-cards-grid" data-installed-grid>` + models.map(m => instCard(m.id, m.name, m.sizeLabel)).join('') + '</div>';
+    if (models.length) h += `<div class="mh-section-head mh-section-gap" data-section="installed"><span class="mh-providers-label">Installed</span><span class="mh-section-line"></span><span class="mh-section-meta" data-installed-count>${models.length}</span></div><div class="mh-cards-grid" data-installed-grid>` + models.map(m => instCard(m.id, m.name, m.sizeLabel)).join('') + '</div>';
     if (savedIds.length) h += head('API connections', `<span class="mh-section-meta">${savedIds.length}</span>`, 'mh-section-gap') + '<div class="mh-cards-grid">' + savedIds.map(connCard).join('') + '</div>';
-    return h || `<div class="mh-empty"><span class="mh-empty-ico">${I_SHIELD}</span><h3>Nothing connected yet</h3><p>Paste an API key or install a local model to see it here.</p></div>`;
+    return h || `<div class="mh-empty"><span class="mh-empty-ico">${I_SHIELD}</span><h3>Nothing connected yet</h3><p>Paste an API key or install a local model.</p></div>`;
   }
+
   function syncConnected(root: HTMLElement): void {
     const live = getDownloads().filter(isLive), installed = getInstalledModels();
     const sec = q<HTMLElement>(root, '[data-section="downloading"]'), grid = q<HTMLElement>(root, '[data-dl-grid]'), cnt = q<HTMLElement>(root, '[data-dl-count]');
@@ -351,116 +277,110 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
       if (cnt) cnt.textContent = String(live.length);
       for (const d of live) {
         let card = q<HTMLElement>(grid, `[data-dl-card="${CSS.escape(d.id)}"]`);
-        if (!card) {
-          const tmp = document.createElement('div'); tmp.innerHTML = dlCard(d);
-          card = tmp.firstElementChild as HTMLElement; grid.prepend(card); bindMini(card);
-        } else {
-          const pct = Math.round(d.progress * 100), paused = d.status === 'paused';
-          card.dataset.status = d.status;
-          const f = q<HTMLElement>(card, '[data-dl-fill]'); if (f) f.style.width = `${pct}%`;
-          const p = q<HTMLElement>(card, '[data-dl-pct]'); if (p) p.textContent = paused ? 'Paused' : `${pct}%`;
-          const b = q<HTMLButtonElement>(card, '[data-mini-pause]');
-          if (b) { const want = paused ? I_PLAY : I_PAUSE; if (b.innerHTML !== want) b.innerHTML = want; b.title = paused ? 'Resume' : 'Pause'; }
-        }
+        if (!card) { const tmp = document.createElement('div'); tmp.innerHTML = dlCard(d); card = tmp.firstElementChild as HTMLElement; grid.prepend(card); bindMini(card); }
+        else { const pct = Math.round(d.progress * 100), paused = d.status === 'paused'; card.dataset.status = d.status; const f = q<HTMLElement>(card, '[data-dl-fill]'); if (f) f.style.width = `${pct}%`; const p = q<HTMLElement>(card, '[data-dl-pct]'); if (p) p.textContent = paused ? 'Paused' : `${pct}%`; const b = q<HTMLButtonElement>(card, '[data-mini-pause]'); if (b) { const want = paused ? I_PLAY : I_PAUSE; if (b.innerHTML !== want) b.innerHTML = want; b.title = paused ? 'Resume' : 'Pause'; } }
       }
-      qa<HTMLElement>(grid, '[data-dl-card]').forEach(c => { const id = c.getAttribute('data-dl-card') || ''; if (!live.some(d => d.id === id)) c.remove(); });
+      qa<HTMLElement>(grid, '[data-dl-card]').forEach(c => { if (!live.some(d => d.id === (c.getAttribute('data-dl-card') ?? ''))) c.remove(); });
     } else if (sec) { sec.remove(); grid?.remove(); }
     const ic = q<HTMLElement>(root, '[data-installed-count]'); if (ic) ic.textContent = String(installed.length);
     const ig = q<HTMLElement>(root, '[data-installed-grid]');
-    if (ig) {
-      for (const m of installed) {
-        if (q(ig, `[data-installed-card="${CSS.escape(m.id)}"]`)) continue;
-        const tmp = document.createElement('div'); tmp.innerHTML = instCard(m.id, m.name, m.sizeLabel);
-        ig.prepend(tmp.firstElementChild as HTMLElement); bindRemove(ig);
-      }
-      qa<HTMLElement>(ig, '[data-installed-card]').forEach(c => { const id = c.getAttribute('data-installed-card') || ''; if (!installed.some(m => m.id === id)) c.remove(); });
-    } else if (installed.length) { root.innerHTML = buildActive(); bind(root); }
+    if (ig) { for (const m of installed) { if (q(ig, `[data-installed-card="${CSS.escape(m.id)}"]`)) continue; const tmp = document.createElement('div'); tmp.innerHTML = instCard(m.id, m.name, m.sizeLabel); ig.prepend(tmp.firstElementChild as HTMLElement); bindRemove(ig); } qa<HTMLElement>(ig, '[data-installed-card]').forEach(c => { if (!installed.some(m => m.id === (c.getAttribute('data-installed-card') ?? ''))) c.remove(); }); }
+    else if (installed.length) { root.innerHTML = buildActive(); bind(root); }
   }
 
   /* ══ LOCAL TAB ══ */
   function buildLocal(): string {
-    const p = device;
-    let h = '<div class="mh-local"><div class="mh-local-topbar">';
-    h += p ? `<div class="mh-device-bar"><span class="mh-device-bar-icon">${I_ACTIVITY}</span><span class="mh-device-bar-text">RAM ${p.ramGB}GB · ${p.gpuTier.toUpperCase()} GPU · Limit ${p.maxBrowserModelMB}MB</span><button class="mh-device-recheck-btn" id="mhReanalyzeBtn" title="Re-analyze device">${I_REFRESH}</button></div>`
-      : `<div class="mh-device-bar"><span class="mh-device-bar-text">Analyzing device...</span></div>`;
-    h += `<button class="mh-clear-storage-btn" id="mhClearCacheBtn" title="Clear all downloaded models">${I_TRASH}<span>Clear Storage</span></button></div>`;
+    const p = device; let h = '<div class="mh-local"><div class="mh-local-topbar">';
+    h += p ? `<div class="mh-device-bar"><span class="mh-device-bar-icon">${I_ACTIVITY}</span><span class="mh-device-bar-text">RAM ${p.ramGB}GB · ${p.gpuTier.toUpperCase()} GPU · Limit ${p.maxBrowserModelMB}MB</span><button class="mh-device-recheck-btn" id="mhReanalyzeBtn" title="Re-analyze">${I_REFRESH}</button></div>` : `<div class="mh-device-bar"><span class="mh-device-bar-text">Analyzing device...</span></div>`;
+    h += `<button class="mh-clear-storage-btn" id="mhClearCacheBtn">${I_TRASH}<span>Clear Storage</span></button></div>`;
     h += head('External Server') + `<div class="mh-external-connect"><div class="mh-external-icon">${I_SERVER}</div><div class="mh-external-info"><h4>Ollama / LM Studio</h4><p>Connect to your local server.</p></div><div class="mh-external-form"><input type="url" id="externalServerUrl" class="mh-external-input" placeholder="http://localhost:11434"/><button class="mh-btn mh-btn-go" id="connectExternalBtn">${I_SERVER}<span>Connect</span></button></div></div>`;
-    h += `<div class="mh-search-section"><div class="mh-search-wrap"><span class="mh-search-icon">${I_SEARCH}</span><input type="text" id="mhSearchInput" class="mh-search-input" placeholder="Search Hugging Face (e.g. Llama, Qwen, Mistral)..." autocomplete="off" spellcheck="false" aria-label="Search models"><span class="mh-search-status" id="mhSearchStatus"></span></div><div class="mh-search-results" id="mhSearchResults"></div></div>`;
+    h += `<div class="mh-search-section"><div class="mh-search-wrap"><span class="mh-search-icon">${I_SEARCH}</span><input type="text" id="mhSearchInput" class="mh-search-input" placeholder="Search Hugging Face…" autocomplete="off" spellcheck="false"><span class="mh-search-status" id="mhSearchStatus"></span></div><div class="mh-search-results" id="mhSearchResults"></div></div>`;
     const list = p ? LOCAL_MODELS.map(m => { const mb = parseInt(m.size, 10) || 9999; return { ...m, deviceRecommended: mb <= p.maxBrowserModelMB && mb > p.maxBrowserModelMB * 0.4 }; }) : LOCAL_MODELS;
     h += head('Curated Models', `<span class="mh-section-meta">${list.length}</span>`) + '<div class="mh-cards-grid">';
-    for (const m of list) {
-      const tag = m.deviceRecommended ? '<span class="mh-device-rec-tag">RECOMMENDED FOR YOU</span>' : '';
-      const inst = getInstalledModels().some(x => x.id === m.id);
-      h += `<div class="mh-card${inst ? ' mh-active-card' : ''}" data-model-card="${esc(m.id)}"><div class="mh-logo">${I_CPU}</div><div class="mh-info"><p class="mh-name">${esc(m.name)}${tag}</p><p class="mh-desc">${esc(m.description)}</p><div class="mh-meta-row">${chip(I_DOWNLOAD, m.size)}${chip(I_CPU, m.params)}</div></div><div class="mh-actions" data-actions>${actions(m.id, m.name, m.url ?? '', m.size)}</div></div>`;
-    }
+    for (const m of list) { const tag = m.deviceRecommended ? '<span class="mh-device-rec-tag">RECOMMENDED</span>' : ''; const inst = getInstalledModels().some(x => x.id === m.id); h += `<div class="mh-card${inst ? ' mh-active-card' : ''}" data-model-card="${esc(m.id)}"><div class="mh-logo">${I_CPU}</div><div class="mh-info"><p class="mh-name">${esc(m.name)}${tag}</p><p class="mh-desc">${esc(m.description)}</p><div class="mh-meta-row">${chip(I_DOWNLOAD, m.size)}${chip(I_CPU, m.params)}</div></div><div class="mh-actions" data-actions>${actions(m.id, m.name, m.url ?? '', m.size)}</div></div>`; }
     return h + '</div></div>';
   }
   function actions(id: string, name: string, url: string, size: string): string {
     const d = getDownloads().find(x => x.id === id);
-    if (getInstalledModels().some(m => m.id === id) || d?.status === 'done') return `<span class="mh-ready-badge">${I_CHECK}<span>READY</span></span><button class="mh-btn mh-btn-rm mh-btn-icon" data-remove-model="${esc(id)}" title="Remove model and free space">${I_TRASH}</button>`;
-    if (d && isLive(d)) {
-      const pct = Math.round(d.progress * 100), paused = d.status === 'paused';
-      const label = paused ? 'Paused' : d.status === 'queued' ? 'Queued' : `${pct}%`;
-      return `<div class="mh-inline-dl"><div class="mh-mini-track"><div class="mh-mini-fill" data-mini-fill style="width:${pct}%"></div></div><span class="mh-inline-pct" data-mini-pct>${label}</span><button class="mh-install-btn" data-mini-pause="${esc(id)}" title="${paused ? 'Resume' : 'Pause'}">${paused ? I_PLAY : I_PAUSE}</button><button class="mh-install-btn cancel" data-mini-cancel="${esc(id)}" title="Cancel and delete files">${I_X}</button></div>`;
-    }
+    if (getInstalledModels().some(m => m.id === id) || d?.status === 'done') return `<span class="mh-ready-badge">${I_CHECK}<span>READY</span></span><button class="mh-btn mh-btn-rm mh-btn-icon" data-remove-model="${esc(id)}">${I_TRASH}</button>`;
+    if (d && isLive(d)) { const pct = Math.round(d.progress * 100), paused = d.status === 'paused', label = paused ? 'Paused' : d.status === 'queued' ? 'Queued' : `${pct}%`; return `<div class="mh-inline-dl"><div class="mh-mini-track"><div class="mh-mini-fill" data-mini-fill style="width:${pct}%"></div></div><span class="mh-inline-pct" data-mini-pct>${label}</span><button class="mh-install-btn" data-mini-pause="${esc(id)}" title="${paused ? 'Resume' : 'Pause'}">${paused ? I_PLAY : I_PAUSE}</button><button class="mh-install-btn cancel" data-mini-cancel="${esc(id)}">${I_X}</button></div>`; }
     const btn = `<button class="mh-btn mh-btn-go mh-btn-install" data-model-id="${esc(id)}" data-model-name="${esc(name)}" data-model-url="${esc(url)}" data-model-size="${esc(size)}">`;
-    if (d?.status === 'error') return `<span class="mh-device-warn-tag">FAILED</span>${btn}${I_REFRESH}<span>Retry</span></button><button class="mh-btn mh-btn-rm mh-btn-icon" data-mini-cancel="${esc(id)}" title="Cancel and delete files">${I_X}</button>`;
+    if (d?.status === 'error') return `<span class="mh-device-warn-tag">FAILED</span>${btn}${I_REFRESH}<span>Retry</span></button><button class="mh-btn mh-btn-rm mh-btn-icon" data-mini-cancel="${esc(id)}">${I_X}</button>`;
     return `<div class="mh-engine-selector"><select class="mh-engine-select" data-model-id="${esc(id)}"><option value="auto">Auto</option><option value="cpu-wllama">CPU</option><option value="gpu-webllm">GPU</option></select>${btn}${I_DOWNLOAD}<span>Install</span></button></div>`;
   }
   function syncLocal(root: HTMLElement): void {
     qa<HTMLElement>(root, '[data-model-card]').forEach(card => {
-      const id = card.getAttribute('data-model-card') || '', m = LOCAL_MODELS.find(x => x.id === id);
-      if (!m) return;
+      const id = card.getAttribute('data-model-card') || '', m = LOCAL_MODELS.find(x => x.id === id); if (!m) return;
       const box = q<HTMLElement>(card, '[data-actions]'); if (!box) return;
       const d = getDownloads().find(x => x.id === id), inline = q<HTMLElement>(box, '.mh-inline-dl');
-      if (inline && d && isLive(d)) {
-        const pct = Math.round(d.progress * 100), paused = d.status === 'paused';
-        const f = q<HTMLElement>(inline, '[data-mini-fill]'), l = q<HTMLElement>(inline, '[data-mini-pct]'), b = q<HTMLElement>(inline, '[data-mini-pause]');
-        if (f) f.style.width = pct + '%';
-        if (l) l.textContent = paused ? 'Paused' : d.status === 'queued' ? 'Queued' : pct + '%';
-        if (b) { const want = paused ? I_PLAY : I_PAUSE; if (b.innerHTML !== want) b.innerHTML = want; b.title = paused ? 'Resume' : 'Pause'; }
-        card.classList.remove('mh-active-card'); return;
-      }
-      const next = actions(id, m.name, m.url ?? '', m.size);
-      if (box.innerHTML !== next) { box.innerHTML = next; bindActions(box); }
+      if (inline && d && isLive(d)) { const pct = Math.round(d.progress * 100), paused = d.status === 'paused'; const f = q<HTMLElement>(inline, '[data-mini-fill]'), l = q<HTMLElement>(inline, '[data-mini-pct]'), b = q<HTMLElement>(inline, '[data-mini-pause]'); if (f) f.style.width = pct + '%'; if (l) l.textContent = paused ? 'Paused' : d.status === 'queued' ? 'Queued' : pct + '%'; if (b) { const want = paused ? I_PLAY : I_PAUSE; if (b.innerHTML !== want) b.innerHTML = want; b.title = paused ? 'Resume' : 'Pause'; } card.classList.remove('mh-active-card'); return; }
+      const next = actions(id, m.name, m.url ?? '', m.size); if (box.innerHTML !== next) { box.innerHTML = next; bindActions(box); }
       card.classList.toggle('mh-active-card', getInstalledModels().some(x => x.id === id) || d?.status === 'done');
     });
   }
 
+  /* ══════════════════════════════════════════════════════════
+     ⚡ BIND FUNCTIONS — DEFINED BEFORE bindActions (TS FIX)
+     ══════════════════════════════════════════════════════════ */
+  function bindMini(root: Element): void {
+    qa<HTMLButtonElement>(root, '[data-mini-pause]').forEach(b => {
+      if (b.dataset.bound) return; b.dataset.bound = '1';
+      b.onclick = async () => { const id = b.getAttribute('data-mini-pause') || '', d = getDownloads().find(x => x.id === id); if (!d) return; if (d.status === 'paused') await resumeItem(id); else await pauseItem(id); };
+    });
+    qa<HTMLButtonElement>(root, '[data-mini-cancel]').forEach(b => {
+      if (b.dataset.bound) return; b.dataset.bound = '1';
+      b.onclick = async () => { const id = b.getAttribute('data-mini-cancel') || ''; b.disabled = true; await cancelItem(id); toast('Cancelled', 'ok'); if (curTab === 'active' && contentRef) syncConnected(contentRef); else if (contentRef) syncLocal(contentRef); };
+    });
+  }
+  function bindRemove(root: Element): void {
+    qa<HTMLButtonElement>(root, '[data-remove-model]').forEach(b => {
+      if (b.dataset.bound) return; b.dataset.bound = '1';
+      b.onclick = async () => { const id = b.getAttribute('data-remove-model') || ''; if (!confirm('Remove this model?')) return; b.disabled = true; await removeInstalled(id); toast('Removed', 'ok'); render(); };
+    });
+  }
+  function bindScanButtons(root: Element): void {
+    qa<HTMLButtonElement>(root, '[data-scan-details]').forEach(b => {
+      if (b.dataset.bound) return; b.dataset.bound = '1';
+      b.onclick = () => { void openScanModal(b.getAttribute('data-scan-details') ?? ''); };
+    });
+  }
+  /* Now safe to call bindMini/bindRemove/bindScanButtons */
+  function bindActions(root: Element): void {
+    qa<HTMLButtonElement>(root, '.mh-btn-install').forEach(b => b.onclick = () => {
+      const id = b.dataset.modelId, url = b.dataset.modelUrl; if (!id || !url) return;
+      const sel = q<HTMLSelectElement>(root, `.mh-engine-select[data-model-id="${id}"]`);
+      if (sel?.value === 'gpu-webllm') toast('GPU coming soon.', 'ok');
+      enqueueDownload({ id, name: b.dataset.modelName || id, url, sizeLabel: b.dataset.modelSize || '' });
+      toast(`${b.dataset.modelName || id} added`, 'ok'); if (contentRef) syncLocal(contentRef);
+    });
+    bindMini(root);
+    bindRemove(root);
+    bindScanButtons(root);
+  }
+
   /* ══ SCAN DETAILS MODAL ══ */
-  let scanPid = '', scanQ = '', scanF: ModelFilter = 'all', scanBusy = false;
   function ensureScanModal(): HTMLElement {
-    const found = document.getElementById('mhScanOverlay'); if (found) return found;
-    const ov = document.createElement('div');
-    ov.id = 'mhScanOverlay'; ov.className = 'mh-scan-overlay';
-    ov.innerHTML = `<div class="mh-scan-modal" role="dialog" aria-modal="true" aria-label="Provider details"><div class="mh-scan-top"><span class="mh-scan-logo" id="mhScanLogo"></span><div class="mh-scan-ttl"><strong id="mhScanName">Provider</strong><span id="mhScanSub">—</span></div><button class="mh-win-btn mh-scan-x" type="button" id="mhScanClose" aria-label="Close">${I_CLOSE}</button></div><div class="mh-scan-stats" id="mhScanStats"></div><div class="mh-scan-tools"><div class="mh-search-wrap mh-scan-search"><span class="mh-search-icon">${I_SEARCH}</span><input type="text" id="mhScanSearch" class="mh-search-input" placeholder="Filter models…" autocomplete="off" spellcheck="false"><span class="mh-search-status" id="mhScanCount"></span></div><div class="mh-prov-filters"><button class="mh-prov-chip on" type="button" data-scan-filter="all">All</button><button class="mh-prov-chip" type="button" data-scan-filter="free">${I_SPARK}<span>Free</span></button><button class="mh-prov-chip" type="button" data-scan-filter="paid">Paid</button></div></div><div class="mh-scan-list" id="mhScanList"></div><div class="mh-scan-foot"><span class="mh-scan-endpoint" id="mhScanEndpoint"></span><button class="mh-btn mh-btn-go" type="button" id="mhScanRescan">${I_REFRESH}<span>Rescan</span></button></div></div>`;
+    let ov = document.getElementById('mhScanOverlay'); if (ov) return ov;
+    ov = document.createElement('div'); ov.id = 'mhScanOverlay'; ov.className = 'mh-scan-overlay';
+    ov.innerHTML = `<div class="mh-scan-modal" role="dialog" aria-modal="true"><div class="mh-scan-top"><span class="mh-scan-logo" id="mhScanLogo"></span><div class="mh-scan-ttl"><strong id="mhScanName">Provider</strong><span id="mhScanSub">—</span></div><button class="mh-scan-x" type="button" id="mhScanClose" aria-label="Close">${I_CLOSE}</button></div><div class="mh-scan-stats" id="mhScanStats"></div><div class="mh-scan-tools"><div class="mh-search-wrap mh-scan-search"><span class="mh-search-icon">${I_SEARCH}</span><input type="text" id="mhScanSearch" class="mh-search-input" placeholder="Filter models…" autocomplete="off" spellcheck="false"><span class="mh-search-status" id="mhScanCount"></span></div><div class="mh-prov-filters"><button class="mh-prov-chip on" type="button" data-scan-filter="all">All</button><button class="mh-prov-chip" type="button" data-scan-filter="free">${I_SPARK}<span>Free</span></button><button class="mh-prov-chip" type="button" data-scan-filter="paid">Paid</button></div></div><div class="mh-scan-list" id="mhScanList"></div><div class="mh-scan-foot"><span class="mh-scan-endpoint" id="mhScanEndpoint"></span><button class="mh-btn mh-btn-go" type="button" id="mhScanRescan">${I_REFRESH}<span>Rescan</span></button></div></div>`;
     document.body.appendChild(ov);
     ov.addEventListener('click', e => { if (e.target === ov) closeScanModal(); });
     q<HTMLButtonElement>(ov, '#mhScanClose')!.onclick = closeScanModal;
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && ov.classList.contains('open')) { e.stopPropagation(); closeScanModal(); }
-    }, true);
-    const si = q<HTMLInputElement>(ov, '#mhScanSearch')!;
-    si.oninput = () => { scanQ = si.value; paintScanList(); };
-    qa<HTMLButtonElement>(ov, '[data-scan-filter]').forEach(b => b.onclick = () => {
-      scanF = (b.getAttribute('data-scan-filter') ?? 'all') as ModelFilter;
-      qa<HTMLButtonElement>(ov, '[data-scan-filter]').forEach(x => x.classList.toggle('on', x === b));
-      paintScanList();
-    });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && ov!.classList.contains('open')) { e.stopPropagation(); closeScanModal(); } }, true);
+    const si = q<HTMLInputElement>(ov, '#mhScanSearch')!; si.oninput = () => { scanQ = si.value; paintScanList(); };
+    qa<HTMLButtonElement>(ov, '[data-scan-filter]').forEach(b => b.onclick = () => { scanF = (b.getAttribute('data-scan-filter') ?? 'all') as ModelFilter; qa<HTMLButtonElement>(ov!, '[data-scan-filter]').forEach(x => x.classList.toggle('on', x === b)); paintScanList(); });
     q<HTMLButtonElement>(ov, '#mhScanRescan')!.onclick = () => { void runScan(scanPid, true); };
     return ov;
   }
   function closeScanModal(): void { document.getElementById('mhScanOverlay')?.classList.remove('open'); }
   function paintScanList(): void {
     const ov = document.getElementById('mhScanOverlay'); if (!ov) return;
-    const box = q<HTMLElement>(ov, '#mhScanList')!, cnt = q<HTMLElement>(ov, '#mhScanCount')!;
-    const rep = getCachedScan(scanPid);
-    if (scanBusy) { box.innerHTML = `<div class="mh-prov-loading"><span class="mh-spinner"></span><span>Scanning live inventory…</span></div>`; cnt.textContent = ''; return; }
+    const box = q<HTMLElement>(ov, '#mhScanList')!, cnt = q<HTMLElement>(ov, '#mhScanCount')!, rep = getCachedScan(scanPid);
+    if (scanBusy) { box.innerHTML = `<div class="mh-prov-loading"><span class="mh-spinner"></span><span>Scanning…</span></div>`; cnt.textContent = ''; return; }
     if (!rep) { box.innerHTML = `<div class="mh-search-empty">No report yet. Hit Rescan.</div>`; cnt.textContent = ''; return; }
     if (rep.status !== 'ok') { box.innerHTML = `<div class="mh-scan-fail">${I_ALERT}<div><strong>${esc(rep.status.toUpperCase())}</strong><p>${esc(rep.message)}</p></div></div>`; cnt.textContent = ''; return; }
-    const list = filterModels(rep, scanQ, scanF);
-    cnt.textContent = `${list.length} / ${rep.total}`;
-    box.innerHTML = list.length ? list.map(m => `<div class="mh-scan-row-item${m.free ? ' is-free' : ''}"><span class="mh-scan-mid">${esc(m.id)}</span><span class="mh-scan-mctx">${esc(ctxLabel(m.context))}</span><span class="mh-scan-mprice${m.free ? ' free' : ''}">${esc(priceCell(m))}</span></div>`).join('') : `<div class="mh-search-empty">No model matches this filter.</div>`;
+    const list = filterModels(rep, scanQ, scanF); cnt.textContent = `${list.length} / ${rep.total}`;
+    box.innerHTML = list.length ? list.map(m => `<div class="mh-scan-row-item${m.free ? ' is-free' : ''}"><span class="mh-scan-mid">${esc(m.id)}</span><span class="mh-scan-mctx">${esc(ctxLabel(m.context))}</span><span class="mh-scan-mprice${m.free ? ' free' : ''}">${esc(priceCell(m))}</span></div>`).join('') : `<div class="mh-search-empty">No match.</div>`;
   }
   function paintScanHead(): void {
     const ov = document.getElementById('mhScanOverlay'); if (!ov) return;
@@ -474,25 +394,17 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
     stats.innerHTML = `<div class="mh-scan-stat"><span>Models</span><strong>${rep.total}</strong></div><div class="mh-scan-stat ok"><span>Free</span><strong>${rep.freeCount}</strong></div><div class="mh-scan-stat"><span>Paid</span><strong>${rep.pricingKnown ? rep.paidCount : 'n/a'}</strong></div><div class="mh-scan-stat"><span>Max ctx</span><strong>${esc(ctxLabel(rep.maxContext))}</strong></div><div class="mh-scan-stat"><span>Latency</span><strong>${rep.latencyMs}ms</strong></div>${rep.freeTier ? '<div class="mh-scan-stat ok"><span>Tier</span><strong>Free tier</strong></div>' : ''}`;
   }
   async function runScan(pid: string, force: boolean): Promise<void> {
-    if (!pid || scanBusy) return;
-    scanBusy = true;
-    const btn = q<HTMLButtonElement>(document.getElementById('mhScanOverlay') ?? document.body, '#mhScanRescan');
-    if (btn) btn.disabled = true;
+    if (!pid || scanBusy) return; scanBusy = true;
+    const btn = q<HTMLButtonElement>(document.getElementById('mhScanOverlay') ?? document.body, '#mhScanRescan'); if (btn) btn.disabled = true;
     paintScanList();
-    try { await scanProvider(pid, force); } finally {
-      scanBusy = false; if (btn) btn.disabled = false;
-      paintScanHead(); paintScanList();
-      if (curTab === 'active' && contentRef) { contentRef.innerHTML = buildActive(); bind(contentRef); }
-    }
+    try { await scanProvider(pid, force); } finally { scanBusy = false; if (btn) btn.disabled = false; paintScanHead(); paintScanList(); if (curTab === 'active' && contentRef) { contentRef.innerHTML = buildActive(); bind(contentRef); } }
   }
   async function openScanModal(pid: string): Promise<void> {
     scanPid = pid; scanQ = ''; scanF = 'all';
-    const ov = ensureScanModal(), si = q<HTMLInputElement>(ov, '#mhScanSearch');
-    if (si) si.value = '';
+    const ov = ensureScanModal(), si = q<HTMLInputElement>(ov, '#mhScanSearch'); if (si) si.value = '';
     qa<HTMLButtonElement>(ov, '[data-scan-filter]').forEach(x => x.classList.toggle('on', x.getAttribute('data-scan-filter') === 'all'));
     ov.classList.add('open'); paintScanHead(); paintScanList();
-    const rep = getCachedScan(pid);
-    if (!rep || rep.status !== 'ok' || Date.now() - rep.scannedAt > 864e5) await runScan(pid, true);
+    const rep = getCachedScan(pid); if (!rep || rep.status !== 'ok' || Date.now() - rep.scannedAt > 864e5) await runScan(pid, true);
   }
 
   /* ══ BINDINGS ══ */
@@ -501,200 +413,45 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
     const badgeEl = q<HTMLElement>(root, '#universalDetected'), row = q<HTMLElement>(root, '#customFieldsRow');
     const nameI = q<HTMLInputElement>(root, '#customName'), urlI = q<HTMLInputElement>(root, '#customBaseUrl'), eye = q<HTMLButtonElement>(root, '#eyeToggleBtn');
     let found: { id: string; baseUrl: string; displayName: string } | null = null, custom = false, visible = false;
-    const setBadge = (kind: 'ok' | 'warn', icon: string, text: string): void => {
-      if (!badgeEl) return;
-      badgeEl.className = 'mh-detected-badge show ' + kind;
-      badgeEl.innerHTML = `<span class="mh-db-ico">${icon}</span><span class="mh-db-txt">${esc(text)}</span>`;
-    };
+    const setBadge = (kind: 'ok' | 'warn', icon: string, text: string): void => { if (!badgeEl) return; badgeEl.className = 'mh-detected-badge show ' + kind; badgeEl.innerHTML = `<span class="mh-db-ico">${icon}</span><span class="mh-db-txt">${esc(text)}</span>`; };
     const hideBadge = (): void => { if (badgeEl) { badgeEl.className = 'mh-detected-badge'; badgeEl.innerHTML = ''; } };
     const setLabel = (l: string, i: string): void => { if (btn) btn.innerHTML = `${i}<span>${esc(l)}</span>`; };
-    if (eye && inp) eye.onclick = e => {
-      e.preventDefault(); e.stopPropagation(); visible = !visible;
-      inp.type = visible ? 'text' : 'password';
-      eye.innerHTML = visible ? I_EYE_CLOSED : I_EYE_OPEN; eye.title = visible ? 'Hide' : 'Show'; inp.focus();
-    };
+    if (eye && inp) eye.onclick = e => { e.preventDefault(); e.stopPropagation(); visible = !visible; inp.type = visible ? 'text' : 'password'; eye.innerHTML = visible ? I_EYE_CLOSED : I_EYE_OPEN; eye.title = visible ? 'Hide' : 'Show'; inp.focus(); };
     if (inp && btn) {
-      const validate = (): void => {
-        if (!custom) return;
-        btn.disabled = !((nameI?.value.trim() ?? '') && /^https?:\/\//i.test(urlI?.value.trim() ?? '') && inp.value.trim().length > 8);
-      };
-      inp.oninput = () => {
-        const key = inp.value.trim(); found = null; custom = false;
-        if (key.length < 8) { btn.disabled = true; hideBadge(); if (row) row.style.display = 'none'; inp.classList.remove('ok'); setLabel('Connect', I_LINK_OFF); return; }
-        const det = detectProviderFromApiKey(key);
-        if (det) {
-          found = det; if (row) row.style.display = 'none'; inp.classList.add('ok');
-          const already = savedIds.includes(det.id); btn.disabled = already;
-          if (already) { setBadge('warn', I_ALERT, det.displayName + ' already connected'); setLabel('Connected', I_CHECK_CIRCLE); }
-          else { setBadge('ok', I_CHECK_CIRCLE, 'Detected ' + det.displayName); setLabel('Connect', I_LINK_OFF); }
-        } else {
-          custom = true; setBadge('warn', I_HELP, 'Unknown — add name and URL');
-          if (row) row.style.display = 'flex'; inp.classList.remove('ok'); setLabel('Connect', I_LINK_OFF); validate();
-        }
-      };
-      if (nameI) nameI.oninput = validate;
-      if (urlI) urlI.oninput = validate;
+      const validate = (): void => { if (!custom) return; btn.disabled = !((nameI?.value.trim() ?? '') && /^https?:\/\//i.test(urlI?.value.trim() ?? '') && inp.value.trim().length > 8); };
+      inp.oninput = () => { const key = inp.value.trim(); found = null; custom = false; if (key.length < 8) { btn.disabled = true; hideBadge(); if (row) row.style.display = 'none'; inp.classList.remove('ok'); setLabel('Connect', I_LINK_OFF); return; } const det = detectProviderFromApiKey(key); if (det) { found = det; if (row) row.style.display = 'none'; inp.classList.add('ok'); const already = savedIds.includes(det.id); btn.disabled = already; if (already) { setBadge('warn', I_ALERT, det.displayName + ' already connected'); setLabel('Connected', I_CHECK_CIRCLE); } else { setBadge('ok', I_CHECK_CIRCLE, 'Detected ' + det.displayName); setLabel('Connect', I_LINK_OFF); } } else { custom = true; setBadge('warn', I_HELP, 'Unknown — add name and URL'); if (row) row.style.display = 'flex'; inp.classList.remove('ok'); setLabel('Connect', I_LINK_OFF); validate(); } };
+      if (nameI) nameI.oninput = validate; if (urlI) urlI.oninput = validate;
       btn.onclick = async () => {
         const key = inp.value.trim(); if (!key) return;
         let pid = found?.id ?? '', name = '';
-        if (custom || !pid) {
-          const n = nameI?.value.trim() ?? '', u = (urlI?.value.trim() ?? '').replace(/\/+$/, '');
-          if (!n || !/^https?:\/\//i.test(u)) { toast('Enter name and valid URL', 'err'); return; }
-          pid = 'custom_' + n.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 20); name = n;
-          try { localStorage.setItem('asuum_custom_' + pid, JSON.stringify({ baseUrl: u, displayName: n })); } catch { /* ignore */ }
-        } else name = found?.displayName ?? pid;
+        if (custom || !pid) { const n = nameI?.value.trim() ?? '', u = (urlI?.value.trim() ?? '').replace(/\/+$/, ''); if (!n || !/^https?:\/\//i.test(u)) { toast('Enter name and valid URL', 'err'); return; } pid = 'custom_' + n.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 20); name = n; try { localStorage.setItem('asuum_custom_' + pid, JSON.stringify({ baseUrl: u, displayName: n })); } catch { /* ignore */ } } else name = found?.displayName ?? pid;
         if (savedIds.includes(pid)) { toast(name + ' already connected', 'err'); return; }
         setLabel('Saving…', I_DOWNLOAD); btn.disabled = true;
         try {
           await saveApiKey(pid, key); await refreshSaved(); toast(name + ' connected', 'ok');
-          void scanProvider(pid, true).then(r => { if (r.status === 'ok') toast(`${name}: ${r.total} models found`, 'ok'); });
-          inp.value = ''; inp.classList.remove('ok'); inp.type = 'password'; visible = false;
-          if (eye) { eye.innerHTML = I_EYE_OPEN; eye.title = 'Show'; }
-          hideBadge(); if (row) row.style.display = 'none';
-          if (nameI) nameI.value = ''; if (urlI) urlI.value = '';
-          found = null; custom = false; setLabel('Connect', I_LINK_OFF); render();
+          void scanProvider(pid, true).then(r => { if (r.status === 'ok') toast(`${name}: ${r.total} models`, 'ok'); });
+          inp.value = ''; inp.classList.remove('ok'); inp.type = 'password'; visible = false; if (eye) { eye.innerHTML = I_EYE_OPEN; eye.title = 'Show'; } hideBadge(); if (row) row.style.display = 'none'; if (nameI) nameI.value = ''; if (urlI) urlI.value = ''; found = null; custom = false; setLabel('Connect', I_LINK_OFF); render();
         } catch (e) { toast('Failed: ' + (e instanceof Error ? e.message : String(e)), 'err'); setLabel('Connect', I_LINK_OFF); btn.disabled = false; }
       };
     }
-
     const ps = q<HTMLInputElement>(root, '#mhProvSearch');
-    if (ps) {
-      ps.value = uniQuery;
-      ps.oninput = () => { uniQuery = ps.value; paintProviders(); };
-      qa<HTMLButtonElement>(root, '[data-prov-filter]').forEach(b => b.onclick = () => {
-        uniFilter = (b.getAttribute('data-prov-filter') ?? 'all') as ProviderFilter;
-        qa<HTMLButtonElement>(root, '[data-prov-filter]').forEach(x => x.classList.toggle('on', x === b));
-        paintProviders();
-      });
-      const rf = q<HTMLButtonElement>(root, '#mhProvRefresh');
-      if (rf) rf.onclick = async () => {
-        rf.disabled = true; await ensureUniverse(true); rf.disabled = false;
-        toast(uniList.length ? `Index refreshed · ${uniList.length} providers` : 'Refresh failed — offline?', uniList.length ? 'ok' : 'err');
-      };
-      paintProviders(); if (!uniTried) void ensureUniverse();
-    }
-
-    qa<HTMLButtonElement>(root, '[data-d]').forEach(b => b.onclick = async () => {
-      const id = b.getAttribute('data-d') || '', name = displayName(id);
-      if (!confirm('Disconnect ' + name + '?')) return;
-      try {
-        await deleteApiKey(id); clearScan(id);
-        if (id.startsWith('custom_')) { try { localStorage.removeItem('asuum_custom_' + id); } catch { /* ignore */ } }
-        await refreshSaved(); toast(name + ' disconnected', 'err'); render();
-      } catch { toast('Failed', 'err'); }
-    });
-
+    if (ps) { ps.value = uniQuery; ps.oninput = () => { uniQuery = ps.value; paintProviders(); }; qa<HTMLButtonElement>(root, '[data-prov-filter]').forEach(b => b.onclick = () => { uniFilter = (b.getAttribute('data-prov-filter') ?? 'all') as ProviderFilter; qa<HTMLButtonElement>(root, '[data-prov-filter]').forEach(x => x.classList.toggle('on', x === b)); paintProviders(); }); const rf = q<HTMLButtonElement>(root, '#mhProvRefresh'); if (rf) rf.onclick = async () => { rf.disabled = true; await ensureUniverse(true); rf.disabled = false; toast(uniList.length ? `${uniList.length} providers` : 'Offline?', uniList.length ? 'ok' : 'err'); }; paintProviders(); if (!uniTried) void ensureUniverse(); }
+    qa<HTMLButtonElement>(root, '[data-d]').forEach(b => b.onclick = async () => { const id = b.getAttribute('data-d') || '', name = displayName(id); if (!confirm('Disconnect ' + name + '?')) return; try { await deleteApiKey(id); clearScan(id); if (id.startsWith('custom_')) { try { localStorage.removeItem('asuum_custom_' + id); } catch { /* ignore */ } } await refreshSaved(); toast(name + ' disconnected', 'err'); render(); } catch { toast('Failed', 'err'); } });
     const si = q<HTMLInputElement>(root, '#mhSearchInput'), st = q<HTMLElement>(root, '#mhSearchStatus'), sr = q<HTMLElement>(root, '#mhSearchResults');
-    if (si && sr) {
-      const clearOut = (): void => { results = []; sr.innerHTML = ''; if (st) st.textContent = ''; };
-      if (query) si.value = query;
-      si.oninput = () => {
-        query = si.value.trim();
-        if (debounce) { clearTimeout(debounce); debounce = null; }
-        if (query.length < 2) { clearOut(); return; }
-        if (st) st.textContent = 'Searching...';
-        debounce = setTimeout(async () => {
-          const cq = si.value.trim(); if (cq.length < 2) { clearOut(); return; }
-          try {
-            results = await searchHFModels(cq); query = cq;
-            if (st) st.textContent = results.length ? `${results.length} results` : 'No GGUF models found';
-            renderResults(sr, results);
-          } catch { if (st) st.textContent = 'Search failed'; sr.innerHTML = ''; }
-        }, 400);
-      };
-      if (query.length >= 2 && results.length) { renderResults(sr, results); if (st) st.textContent = `${results.length} results`; } else clearOut();
-    }
-
-    const re = q<HTMLButtonElement>(root, '#mhReanalyzeBtn');
-    if (re) re.onclick = async () => {
-      re.disabled = true; re.innerHTML = '<span class="mh-spinner"></span>';
-      try { device = await reAnalyzeDevice(); toast(`Re-analyzed: ${device.ramGB}GB RAM · GPU ${device.gpuTier.toUpperCase()} · Limit ${device.maxBrowserModelMB}MB`, 'ok'); render(); }
-      catch (e) { toast('Re-analysis failed: ' + (e instanceof Error ? e.message : String(e)), 'err'); re.disabled = false; re.innerHTML = I_REFRESH; }
-    };
+    if (si && sr) { const clearOut = (): void => { results = []; sr.innerHTML = ''; if (st) st.textContent = ''; }; if (query) si.value = query; si.oninput = () => { query = si.value.trim(); if (debounce) { clearTimeout(debounce); debounce = null; } if (query.length < 2) { clearOut(); return; } if (st) st.textContent = 'Searching...'; debounce = setTimeout(async () => { const cq = si.value.trim(); if (cq.length < 2) { clearOut(); return; } try { results = await searchHFModels(cq); query = cq; if (st) st.textContent = results.length ? `${results.length} results` : 'No results'; renderResults(sr, results); } catch { if (st) st.textContent = 'Failed'; sr.innerHTML = ''; } }, 400); }; if (query.length >= 2 && results.length) { renderResults(sr, results); if (st) st.textContent = `${results.length} results`; } else clearOut(); }
+    const re = q<HTMLButtonElement>(root, '#mhReanalyzeBtn'); if (re) re.onclick = async () => { re.disabled = true; re.innerHTML = '<span class="mh-spinner"></span>'; try { device = await reAnalyzeDevice(); toast(`Re-analyzed: ${device.ramGB}GB · GPU ${device.gpuTier.toUpperCase()} · ${device.maxBrowserModelMB}MB`, 'ok'); render(); } catch (e) { toast('Failed: ' + (e instanceof Error ? e.message : String(e)), 'err'); re.disabled = false; re.innerHTML = I_REFRESH; } };
     bindActions(root);
-    const clr = q<HTMLButtonElement>(root, '#mhClearCacheBtn');
-    if (clr) clr.onclick = async () => {
-      if (!confirm('Delete ALL downloaded models and clear the download list?')) return;
-      clr.disabled = true;
-      try { toast(`Cleared ${await clearEverything()} entries · storage freed`, 'ok'); render(); }
-      catch (e) { toast('Clear failed: ' + (e instanceof Error ? e.message : String(e)), 'err'); }
-      finally { clr.disabled = false; }
-    };
-    const eb = q<HTMLButtonElement>(root, '#connectExternalBtn'), ei = q<HTMLInputElement>(root, '#externalServerUrl');
-    if (eb && ei) eb.onclick = async () => {
-      const url = ei.value.trim(); if (!url) { toast('Enter a server URL', 'err'); return; }
-      eb.disabled = true;
-      try { await connectExternalServer(url); toast('Connected!', 'ok'); render(); }
-      catch (e) { toast('Failed: ' + (e instanceof Error ? e.message : String(e)), 'err'); eb.disabled = false; }
-    };
+    const clr = q<HTMLButtonElement>(root, '#mhClearCacheBtn'); if (clr) clr.onclick = async () => { if (!confirm('Delete ALL downloaded models?')) return; clr.disabled = true; try { toast(`Cleared ${await clearEverything()} entries`, 'ok'); render(); } catch (e) { toast('Failed', 'err'); } finally { clr.disabled = false; } };
+    const eb = q<HTMLButtonElement>(root, '#connectExternalBtn'), ei = q<HTMLInputElement>(root, '#externalServerUrl'); if (eb && ei) eb.onclick = async () => { const url = ei.value.trim(); if (!url) { toast('Enter a URL', 'err'); return; } eb.disabled = true; try { await connectExternalServer(url); toast('Connected!', 'ok'); render(); } catch (e) { toast('Failed', 'err'); eb.disabled = false; } };
   }
-  function bindActions(root: Element): void {
-    qa<HTMLButtonElement>(root, '.mh-btn-install').forEach(b => b.onclick = () => {
-      const id = b.dataset.modelId, url = b.dataset.modelUrl; if (!id || !url) return;
-      const sel = q<HTMLSelectElement>(root, `.mh-engine-select[data-model-id="${id}"]`);
-      if (sel?.value === 'gpu-webllm') toast('GPU engine coming soon. Using CPU.', 'ok');
-      enqueueDownload({ id, name: b.dataset.modelName || id, url, sizeLabel: b.dataset.modelSize || '' });
-      toast(`${b.dataset.modelName || id} added to downloads`, 'ok');
-      if (contentRef) syncLocal(contentRef);
-    });
-    bindMini(root); bindRemove(root);
-    qa<HTMLButtonElement>(root, '[data-scan-details]').forEach(b => {
-      if (b.dataset.bound) return; b.dataset.bound = '1';
-      b.onclick = () => { void openScanModal(b.getAttribute('data-scan-details') ?? ''); };
-    });
-  }
-  function bindMini(root: Element): void {
-    qa<HTMLButtonElement>(root, '[data-mini-pause]').forEach(b => {
-      if (b.dataset.bound) return; b.dataset.bound = '1';
-      b.onclick = async () => {
-        const id = b.getAttribute('data-mini-pause') || '', d = getDownloads().find(x => x.id === id);
-        if (!d) return;
-        if (d.status === 'paused') await resumeItem(id); else await pauseItem(id);
-      };
-    });
-    qa<HTMLButtonElement>(root, '[data-mini-cancel]').forEach(b => {
-      if (b.dataset.bound) return; b.dataset.bound = '1';
-      b.onclick = async () => {
-        const id = b.getAttribute('data-mini-cancel') || ''; b.disabled = true;
-        await cancelItem(id); toast('Download cancelled · files deleted', 'ok');
-        if (curTab === 'active' && contentRef) syncConnected(contentRef); else if (contentRef) syncLocal(contentRef);
-      };
-    });
-  }
-  function bindRemove(root: Element): void {
-    qa<HTMLButtonElement>(root, '[data-remove-model]').forEach(b => {
-      if (b.dataset.bound) return; b.dataset.bound = '1';
-      b.onclick = async () => {
-        const id = b.getAttribute('data-remove-model') || '';
-        if (!confirm('Remove this model? Downloaded files will be deleted.')) return;
-        b.disabled = true; await removeInstalled(id); toast('Model removed · storage freed', 'ok'); render();
-      };
-    });
-  }
+
+  /* ── HF SEARCH RESULTS ── */
   function renderResults(box: HTMLElement, list: HFSearchResult[]): void {
-    if (!list.length) { box.innerHTML = '<div class="mh-search-empty">No GGUF models found. Try different keywords.</div>'; return; }
+    if (!list.length) { box.innerHTML = '<div class="mh-search-empty">No GGUF models found.</div>'; return; }
     let h = '<div class="mh-cards-grid">';
-    for (const r of list) {
-      const rec = r.deviceScore === 2, warn = r.deviceScore === 1;
-      const cls = rec ? 'mh-card mh-device-rec' : warn ? 'mh-card mh-device-warn' : 'mh-card';
-      const label = r.recommendation === 'web' ? 'Install' : r.recommendation === 'native' ? 'Needs Desktop App' : 'Too Large';
-      const tag = rec ? '<span class="mh-device-rec-tag">RECOMMENDED FOR YOU</span>' : warn ? '<span class="mh-device-warn-tag">MAY BE SLOW</span>' : '';
-      h += `<div class="${cls}"><div class="mh-logo">${I_CPU}</div><div class="mh-info"><p class="mh-name">${esc(r.name)} ${tag}</p><p class="mh-desc">${esc(r.author)} · ${fmtDl(r.downloads)} downloads · ${r.likes} likes</p><div class="mh-meta-row">${chip(I_DOWNLOAD, r.sizeLabel)}${chip(I_HASH, r.deviceLabel)}</div></div><div class="mh-actions"><button class="mh-btn ${r.recommendation === 'web' ? 'mh-btn-go' : 'mh-btn-rm'} mh-search-install-btn" data-url="${esc(r.ggufUrl ?? '')}" data-rec="${r.recommendation}" data-name="${esc(r.name)}" data-size="${esc(r.sizeLabel)}" data-id="${esc(r.id)}">${r.recommendation === 'web' ? I_DOWNLOAD : I_DESKTOP}<span>${label}</span></button></div></div>`;
-    }
+    for (const r of list) { const rec = r.deviceScore === 2, warn = r.deviceScore === 1, cls = rec ? 'mh-card mh-device-rec' : warn ? 'mh-card mh-device-warn' : 'mh-card', label = r.recommendation === 'web' ? 'Install' : r.recommendation === 'native' ? 'Desktop App' : 'Too Large', tag = rec ? '<span class="mh-device-rec-tag">RECOMMENDED</span>' : warn ? '<span class="mh-device-warn-tag">MAY BE SLOW</span>' : ''; h += `<div class="${cls}"><div class="mh-logo">${I_CPU}</div><div class="mh-info"><p class="mh-name">${esc(r.name)} ${tag}</p><p class="mh-desc">${esc(r.author)} · ${fmtDl(r.downloads)} dl · ${r.likes} ♥</p><div class="mh-meta-row">${chip(I_DOWNLOAD, r.sizeLabel)}${chip(I_HASH, r.deviceLabel)}</div></div><div class="mh-actions"><button class="mh-btn ${r.recommendation === 'web' ? 'mh-btn-go' : 'mh-btn-rm'} mh-search-install-btn" data-url="${esc(r.ggufUrl ?? '')}" data-rec="${r.recommendation}" data-name="${esc(r.name)}" data-size="${esc(r.sizeLabel)}" data-id="${esc(r.id)}">${r.recommendation === 'web' ? I_DOWNLOAD : I_DESKTOP}<span>${label}</span></button></div></div>`; }
     box.innerHTML = h + '</div>';
-    qa<HTMLButtonElement>(box, '.mh-search-install-btn').forEach(b => b.onclick = () => {
-      const url = b.dataset.url, rec = b.dataset.rec, name = b.dataset.name || 'model', id = b.dataset.id || name;
-      if (!url) return;
-      if (rec === 'native') { toast(`${name} needs Desktop App for full speed.`, 'err'); return; }
-      if (rec === 'too-large') { toast(`${name} exceeds max size. Try smaller quantization.`, 'err'); return; }
-      enqueueDownload({ id, name, url, sizeLabel: b.dataset.size || '' });
-      toast(`${name} added to downloads`, 'ok'); b.disabled = true; b.innerHTML = `${I_CHECK}<span>Queued</span>`;
-    });
+    qa<HTMLButtonElement>(box, '.mh-search-install-btn').forEach(b => b.onclick = () => { const url = b.dataset.url, rec = b.dataset.rec, name = b.dataset.name || 'model', id = b.dataset.id || name; if (!url) return; if (rec === 'native') { toast(`${name} needs Desktop App.`, 'err'); return; } if (rec === 'too-large') { toast(`${name} too large.`, 'err'); return; } enqueueDownload({ id, name, url, sizeLabel: b.dataset.size || '' }); toast(`${name} added`, 'ok'); b.disabled = true; b.innerHTML = `${I_CHECK}<span>Queued</span>`; });
   }
-  function toast(msg: string, type: 'ok' | 'err'): void {
-    if (!toastEl) return;
-    toastEl.innerHTML = `<span class="mh-toast-ico">${type === 'ok' ? I_CHECK_CIRCLE : I_ALERT}</span><span>${esc(msg)}</span>`;
-    toastEl.className = 'mh-toast show ' + type;
-    setTimeout(() => { if (toastEl) toastEl.className = 'mh-toast'; }, 3500);
-  }
+  function toast(msg: string, type: 'ok' | 'err'): void { if (!toastEl) return; toastEl.innerHTML = `<span class="mh-toast-ico">${type === 'ok' ? I_CHECK_CIRCLE : I_ALERT}</span><span>${esc(msg)}</span>`; toastEl.className = 'mh-toast show ' + type; setTimeout(() => { if (toastEl) toastEl.className = 'mh-toast'; }, 3500); }
 }
