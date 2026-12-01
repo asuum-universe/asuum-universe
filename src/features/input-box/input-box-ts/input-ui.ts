@@ -3,7 +3,7 @@
  * ✅ Welcome: top 46% (hero text ke neeche) · Chat: bottom 20px
  * ✅ Horizontal centre IDENTICAL in both modes (panel-based, double-measured)
  * ✅ Hover/Focus: shadow only — no transform change, no border, no outline
- * ✅ Reveal line locks to close-button position on welcome screen
+ * ✅ Reveal line LOCKED to close-button position (welcome screen fix)
  */
 import { eventBus } from '../../../event-bus';
 import { getAllSavedProviders } from '../../../core/crypto';
@@ -123,7 +123,7 @@ function setupResponsiveInput(
     applyGeometry();
     applyClosed();
     emitGeometry();
-    /* ⚡ Layout settle hone ke baad dobara measure — chat width-shift fix */
+    /* Layout settle hone ke baad dobara measure — chat width-shift fix */
     requestAnimationFrame(() => { applyGeometry(); });
   };
 
@@ -158,7 +158,7 @@ function setupResponsiveInput(
 }
 
 export function initializeInputUI(): void {
-  console.log('⌨️ Input UI (same centre both modes · shadow-only focus · locked reveal)');
+  console.log('⌨️ Input UI (locked reveal anchor · same centre both modes)');
 
   const inputField = document.querySelector('.chat-input') as HTMLTextAreaElement | null;
   const sendBtn = document.getElementById('sendBtn') as HTMLButtonElement | null;
@@ -361,6 +361,7 @@ export function initializeInputUI(): void {
     if (c.width <= 0) return null;
     return { x: c.left + c.width / 2, y: c.bottom - (closeBtn.offsetHeight || 20) / 2 };
   };
+
   const placeRevealAtAnchor = (): void => {
     if (!revealAnchor) revealAnchor = measureCloseCenter();
     if (!revealAnchor) return;
@@ -370,16 +371,19 @@ export function initializeInputUI(): void {
   const hideReveal = (): void => { fixedReveal.style.display = 'none'; };
   hideReveal();
 
-  /* ⚡ Mode switch pe anchor invalidate — nayi jagah measure hogi */
   document.addEventListener('asuum:welcome-mode', () => {
-    if (inputOpen) return;
-    inputOpen = true; revealAnchor = null; hideReveal(); inputApi.refresh();
+    /* Mode switch → anchor invalidate, nayi jagah measure hogi */
+    revealAnchor = null;
+    if (inputOpen) { hideReveal(); inputApi.refresh(); return; }
+    inputOpen = true; hideReveal(); inputApi.refresh();
     setTimeout(() => {
       inputField.style.height = ''; inputField.style.minHeight = '';
       inputField.style.maxHeight = ''; inputField.style.overflowY = '';
       inputApi.refresh();
     }, 60);
   });
+
+  /* ⚡ Chat mode switch pe bhi anchor reset */
   document.addEventListener('asuum:chat-mode', () => { revealAnchor = null; });
 
   let lastToggleAt = 0;
@@ -387,6 +391,7 @@ export function initializeInputUI(): void {
     if (e) { e.stopPropagation(); e.preventDefault(); }
     const now = Date.now(); if (now - lastToggleAt < 300) return; lastToggleAt = now;
     inputOpen = !inputOpen; closeDropdown();
+
     if (inputOpen) {
       revealAnchor = null; hideReveal(); inputApi.refresh();
       setTimeout(() => {
@@ -395,23 +400,25 @@ export function initializeInputUI(): void {
         inputField.focus(); inputApi.refresh();
       }, 60);
     } else {
-      /* ⚡ Close se PEHLE button ka exact centre capture karo.
+      /* ⚡ FIX: Close se PEHLE button ka exact centre capture + LOCK karo.
          Welcome mode mein box vertically centred hai — close ke baad
-         height change se anchor shift hota hai. Pre-capture lock rakhta hai. */
+         geometry shift hoti hai, isliye captured value ko protect karte hain. */
       const preRect = closeBtn.getBoundingClientRect();
       if (preRect.width > 0 && preRect.height > 0) {
         revealAnchor = { x: preRect.left + preRect.width / 2, y: preRect.top + preRect.height / 2 };
       } else {
         revealAnchor = measureCloseCenter();
       }
-      const lockedAnchor = revealAnchor;
+      const locked = revealAnchor;
+
       inputField.blur();
       inputApi.refresh();
-      /* Refresh ke baad anchor restore — geometry recalc usko overwrite na kare */
-      revealAnchor = lockedAnchor;
-      requestAnimationFrame(() => { revealAnchor = lockedAnchor; placeRevealAtAnchor(); });
-      setTimeout(() => { revealAnchor = lockedAnchor; placeRevealAtAnchor(); }, 120);
-      setTimeout(() => { revealAnchor = lockedAnchor; placeRevealAtAnchor(); }, 320);
+
+      /* Refresh anchor ko overwrite na kare — restore + re-apply */
+      revealAnchor = locked;
+      requestAnimationFrame(() => { revealAnchor = locked; placeRevealAtAnchor(); });
+      setTimeout(() => { revealAnchor = locked; placeRevealAtAnchor(); }, 120);
+      setTimeout(() => { revealAnchor = locked; placeRevealAtAnchor(); }, 320);
     }
   };
 
@@ -425,10 +432,9 @@ export function initializeInputUI(): void {
     toggleInput(e);
   });
 
+  /* ⚡ Locked anchor respect karo — resize pe line hilegi nahi */
   const repositionRevealIfClosed = (): void => {
     if (inputOpen) return;
-    /* ⚡ Locked anchor hai toh respect karo — sirf tab re-measure
-       jab anchor null ho (mode switch / first time) */
     if (!revealAnchor) revealAnchor = measureCloseCenter();
     placeRevealAtAnchor();
   };
