@@ -1,9 +1,10 @@
 /**
- * input-ui.ts — VAR-DRIVEN POSITIONING · SAME CENTRE BOTH MODES · SHADOW-ONLY
- * ✅ Welcome: top 46% (hero text ke neeche) · Chat: bottom 20px
- * ✅ Horizontal centre IDENTICAL in both modes (panel-based, double-measured)
- * ✅ Hover/Focus: shadow only — no transform change, no border, no outline
- * ✅ Reveal line LOCKED to close-button position (welcome screen fix)
+ * input-ui.ts — VAR-DRIVEN POSITIONING · PANEL-SYNCED REVEAL · THEME-AWARE SHADOW
+ * ✅ Welcome: top 46% · Chat: bottom 20px — same horizontal centre in both
+ * ✅ Reveal line: x follows panel centre (sidebar open/close pe frame-perfect slide),
+ *    y locked to the close-button position captured before collapse
+ * ✅ Dark theme: zero shadow (CSS handles it) — hover/click pe kuch nahi banta
+ * ✅ Sidebar toggle ticker → input box + reveal line header/chat ke saath move
  */
 import { eventBus } from '../../../event-bus';
 import { getAllSavedProviders } from '../../../core/crypto';
@@ -15,6 +16,7 @@ const CLOSED_H = 44;
 const WELCOME_TOP_DESKTOP = '46%';
 const WELCOME_TOP_MOBILE = '44%';
 const CHAT_BOTTOM_DESKTOP = '20px';
+const SIDEBAR_ANIM_MS = 460;
 
 const ICON_MINIMIZE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
 const ICON_EXPAND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`;
@@ -33,13 +35,20 @@ function save(key: string, val: string): void { try { localStorage.setItem(key, 
 function isMobileView(): boolean { return window.matchMedia(`(max-width: ${MOBILE_BP}px)`).matches; }
 function emitGeometry(): void { document.dispatchEvent(new CustomEvent('asuum:input-geometry')); }
 
+/** Live panel centre — sidebar animation ke har frame pe badalta hai */
+function panelCentreX(): number {
+  const p = document.getElementById('mainPanel');
+  const r = p?.getBoundingClientRect();
+  return r && r.width > 0 ? r.left + r.width / 2 : window.innerWidth / 2;
+}
+
 export function getSelectedProvider(): string { return selectedProviderId; }
 export function getSelectedModel(): string { return selectedModelId; }
 
 /* ─────────────────────────────────────────────────────────────
    GEOMETRY — JS writes CSS vars, stylesheet consumes them.
-   Centre is panel-based and measured twice per pass so the
-   welcome→chat width shift can never leave the box off-centre.
+   left/width frame-synced (no CSS transition) so the box widens
+   exactly with header + chat screen during sidebar animation.
    ───────────────────────────────────────────────────────────── */
 function setupResponsiveInput(
   inputContainer: HTMLElement,
@@ -80,7 +89,7 @@ function setupResponsiveInput(
     const panelWidth = r && r.width > 0 ? r.width : window.innerWidth;
     const width = mobile ? Math.max(220, panelWidth - 20) : Math.min(panelWidth * 0.9, 760);
 
-    /* ⚡ SAME centre formula in BOTH modes — identical pixel */
+    /* SAME centre formula in BOTH modes — identical pixel */
     const centerX = Math.round(panelLeft + panelWidth / 2);
     sv('--inp-left', `${centerX}px`);
     sv('left', `${centerX}px`);
@@ -88,7 +97,6 @@ function setupResponsiveInput(
     sv('max-width', `${Math.round(width)}px`);
     sv('border-radius', mobile ? '16px' : '14px');
 
-    /* Vertical — mode driven */
     const chatActive = !!panelEl && panelEl.classList.contains('chat-active');
     inputContainer.classList.toggle('mode-chat', chatActive);
     inputContainer.classList.toggle('mode-welcome', !chatActive);
@@ -123,7 +131,6 @@ function setupResponsiveInput(
     applyGeometry();
     applyClosed();
     emitGeometry();
-    /* Layout settle hone ke baad dobara measure — chat width-shift fix */
     requestAnimationFrame(() => { applyGeometry(); });
   };
 
@@ -158,7 +165,7 @@ function setupResponsiveInput(
 }
 
 export function initializeInputUI(): void {
-  console.log('⌨️ Input UI (locked reveal anchor · same centre both modes)');
+  console.log('⌨️ Input UI (panel-synced reveal · dark theme shadow-free)');
 
   const inputField = document.querySelector('.chat-input') as HTMLTextAreaElement | null;
   const sendBtn = document.getElementById('sendBtn') as HTMLButtonElement | null;
@@ -168,7 +175,6 @@ export function initializeInputUI(): void {
   const mainPanel = document.getElementById('mainPanel');
   if (!inputField || !inputContainer || !actionsBar) return;
 
-  /* Purane conflicting inline props saaf karo (ek baar) */
   ['position', 'top', 'bottom', 'right', 'margin', 'transform', 'border', 'outline', 'box-shadow', 'background', 'z-index', 'overflow', 'box-sizing']
     .forEach(p => inputContainer.style.removeProperty(p));
 
@@ -352,29 +358,74 @@ export function initializeInputUI(): void {
   line.appendChild(box); fixedReveal.appendChild(line); document.body.appendChild(fixedReveal);
 
   const REVEAL_H = 16;
-  let revealAnchor: { x: number; y: number } | null = null;
 
-  const measureCloseCenter = (): { x: number; y: number } | null => {
-    const r = closeBtn.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    const c = inputContainer.getBoundingClientRect();
-    if (c.width <= 0) return null;
-    return { x: c.left + c.width / 2, y: c.bottom - (closeBtn.offsetHeight || 20) / 2 };
-  };
+  /**
+   * ⚡ Anchor model:
+   *   dx = close-button centre se panel-centre ka horizontal offset (usually 0)
+   *   y  = close-button ka absolute viewport Y (close se PEHLE capture, locked)
+   * Isse sidebar open/close pe x panel ke saath slide karta hai,
+   * aur y exactly wahin rehta hai jahan close button tha.
+   */
+  interface RevealAnchor { dx: number; y: number }
+  let revealAnchor: RevealAnchor | null = null;
 
-  const placeRevealAtAnchor = (): void => {
-    if (!revealAnchor) revealAnchor = measureCloseCenter();
+  const placeReveal = (): void => {
     if (!revealAnchor) return;
-    const topValue = `max(2px, min(${Math.round(revealAnchor.y - REVEAL_H / 2)}px, calc(100% - ${REVEAL_H}px - env(safe-area-inset-bottom, 0px))))`;
-    fixedReveal.style.cssText = `position:fixed!important;display:flex!important;height:${REVEAL_H}px!important;top:${topValue}!important;bottom:auto!important;left:${Math.round(revealAnchor.x)}px!important;right:auto!important;transform:translateX(-50%)!important;overflow:visible!important;`;
+    const x = panelCentreX() + revealAnchor.dx;
+    const y = revealAnchor.y;
+    const topValue = `max(2px, min(${Math.round(y - REVEAL_H / 2)}px, calc(100% - ${REVEAL_H}px - env(safe-area-inset-bottom, 0px))))`;
+    fixedReveal.style.cssText =
+      `position:fixed!important;display:flex!important;height:${REVEAL_H}px!important;` +
+      `top:${topValue}!important;bottom:auto!important;left:${Math.round(x)}px!important;` +
+      `right:auto!important;transform:translateX(-50%)!important;overflow:visible!important;`;
   };
+
   const hideReveal = (): void => { fixedReveal.style.display = 'none'; };
   hideReveal();
 
+  const repositionRevealIfClosed = (): void => {
+    if (inputOpen) return;
+    if (!revealAnchor) {
+      const c = inputContainer.getBoundingClientRect();
+      if (c.width <= 0) return;
+      revealAnchor = { dx: 0, y: c.bottom - (closeBtn.offsetHeight || 20) / 2 };
+    }
+    placeReveal();
+  };
+
+  /* ⚡ Sidebar animation ticker — har frame input + reveal ko panel se sync karta hai */
+  let followRaf: number | null = null;
+  let followUntil = 0;
+  const followLayout = (ms: number): void => {
+    followUntil = Math.max(followUntil, performance.now() + ms);
+    if (followRaf !== null) return;
+    const tick = (): void => {
+      inputApi.refresh();
+      repositionRevealIfClosed();
+      if (performance.now() < followUntil) {
+        followRaf = requestAnimationFrame(tick);
+      } else {
+        followRaf = null;
+        inputApi.refresh();
+        repositionRevealIfClosed();
+      }
+    };
+    followRaf = requestAnimationFrame(tick);
+  };
+
+  const sidebarEl = document.getElementById('sidebar');
+  if (sidebarEl && typeof MutationObserver !== 'undefined') {
+    new MutationObserver(() => followLayout(SIDEBAR_ANIM_MS))
+      .observe(sidebarEl, { attributes: true, attributeFilter: ['class', 'style'] });
+  }
+  const sidebarToggle = document.getElementById('sidebarToggle');
+  if (sidebarToggle) sidebarToggle.addEventListener('click', () => followLayout(SIDEBAR_ANIM_MS));
+  document.addEventListener('asuum:sidebar-toggle', () => followLayout(SIDEBAR_ANIM_MS));
+
+  /* Mode switch → anchor invalidate */
   document.addEventListener('asuum:welcome-mode', () => {
-    /* Mode switch → anchor invalidate, nayi jagah measure hogi */
     revealAnchor = null;
-    if (inputOpen) { hideReveal(); inputApi.refresh(); return; }
+    if (inputOpen) { hideReveal(); inputApi.refresh(); followLayout(220); return; }
     inputOpen = true; hideReveal(); inputApi.refresh();
     setTimeout(() => {
       inputField.style.height = ''; inputField.style.minHeight = '';
@@ -382,9 +433,7 @@ export function initializeInputUI(): void {
       inputApi.refresh();
     }, 60);
   });
-
-  /* ⚡ Chat mode switch pe bhi anchor reset */
-  document.addEventListener('asuum:chat-mode', () => { revealAnchor = null; });
+  document.addEventListener('asuum:chat-mode', () => { revealAnchor = null; followLayout(220); });
 
   let lastToggleAt = 0;
   const toggleInput = (e?: Event): void => {
@@ -400,25 +449,20 @@ export function initializeInputUI(): void {
         inputField.focus(); inputApi.refresh();
       }, 60);
     } else {
-      /* ⚡ FIX: Close se PEHLE button ka exact centre capture + LOCK karo.
-         Welcome mode mein box vertically centred hai — close ke baad
-         geometry shift hoti hai, isliye captured value ko protect karte hain. */
-      const preRect = closeBtn.getBoundingClientRect();
-      if (preRect.width > 0 && preRect.height > 0) {
-        revealAnchor = { x: preRect.left + preRect.width / 2, y: preRect.top + preRect.height / 2 };
+      /* Close se PEHLE button centre capture → dx (panel-relative) + y (locked) */
+      const btnR = closeBtn.getBoundingClientRect();
+      const cx = panelCentreX();
+      if (btnR.width > 0 && btnR.height > 0) {
+        revealAnchor = { dx: (btnR.left + btnR.width / 2) - cx, y: btnR.top + btnR.height / 2 };
       } else {
-        revealAnchor = measureCloseCenter();
+        const c = inputContainer.getBoundingClientRect();
+        revealAnchor = { dx: 0, y: c.bottom - (closeBtn.offsetHeight || 20) / 2 };
       }
-      const locked = revealAnchor;
-
       inputField.blur();
       inputApi.refresh();
-
-      /* Refresh anchor ko overwrite na kare — restore + re-apply */
-      revealAnchor = locked;
-      requestAnimationFrame(() => { revealAnchor = locked; placeRevealAtAnchor(); });
-      setTimeout(() => { revealAnchor = locked; placeRevealAtAnchor(); }, 120);
-      setTimeout(() => { revealAnchor = locked; placeRevealAtAnchor(); }, 320);
+      requestAnimationFrame(placeReveal);
+      setTimeout(placeReveal, 120);
+      setTimeout(placeReveal, 320);
     }
   };
 
@@ -432,14 +476,8 @@ export function initializeInputUI(): void {
     toggleInput(e);
   });
 
-  /* ⚡ Locked anchor respect karo — resize pe line hilegi nahi */
-  const repositionRevealIfClosed = (): void => {
-    if (inputOpen) return;
-    if (!revealAnchor) revealAnchor = measureCloseCenter();
-    placeRevealAtAnchor();
-  };
-  window.addEventListener('resize', repositionRevealIfClosed);
-  window.addEventListener('orientationchange', () => { setTimeout(repositionRevealIfClosed, 150); });
+  window.addEventListener('resize', () => { repositionRevealIfClosed(); followLayout(200); });
+  window.addEventListener('orientationchange', () => { setTimeout(() => { repositionRevealIfClosed(); followLayout(200); }, 150); });
   window.visualViewport?.addEventListener('resize', () => { setTimeout(repositionRevealIfClosed, 60); });
   document.addEventListener('asuum:input-geometry', repositionRevealIfClosed);
 

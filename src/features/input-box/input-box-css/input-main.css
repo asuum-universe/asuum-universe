@@ -1,7 +1,9 @@
 /* ==========================================================================
-   input-main.css — VAR-DRIVEN POSITION · SAME CENTRE BOTH MODES · SHADOW ONLY
+   input-main.css — VAR-DRIVEN POSITION · SAME CENTRE BOTH MODES
    JS writes --inp-left / --inp-top / --inp-bottom / --inp-shift.
-   Hover/focus changes ONLY box-shadow → zero jitter, zero border.
+   ⚡ Light theme: shadow-only feedback (no border, no transform jump)
+   ⚡ Dark theme: ZERO shadow on hover/focus/base
+   ⚡ left/width are frame-synced (no transition) → sidebar ke saath exact slide
    ========================================================================== */
 
 .input-container{
@@ -25,10 +27,9 @@
     top .45s cubic-bezier(.22,1,.36,1),
     bottom .45s cubic-bezier(.22,1,.36,1),
     transform .45s cubic-bezier(.22,1,.36,1),
-    left .3s cubic-bezier(.22,1,.36,1),
     box-shadow .22s ease,
     background-color var(--theme-transition,.5s ease);
-  will-change:top,bottom,left,transform,box-shadow;
+  will-change:top,bottom,left,width,transform,box-shadow;
 }
 
 .input-container.input-closed{
@@ -137,22 +138,27 @@ body.main-dark .send-btn:disabled svg{stroke:#71717a!important;opacity:.5}
 .input-close-btn:active{filter:brightness(.92)}
 body.main-dark .input-close-btn{background:#fafafa}
 body.main-dark .input-close-btn svg{color:#0a0a0a}
+body.main-dark .input-close-btn,
+body.main-dark .input-close-btn:hover{box-shadow:none}
 .input-container.input-closed .input-close-btn{display:none!important}
 
-/* ── FIXED REVEAL ── */
-.input-fixed-reveal{display:none;align-items:center;justify-content:center;width:120px;height:16px;z-index:99999;pointer-events:auto;overflow:visible}
+/* ── FIXED REVEAL ──
+   left/top frame-synced by JS (no transition) → sidebar ke saath exact glide */
+.input-fixed-reveal{display:none;align-items:center;justify-content:center;width:120px;height:16px;z-index:99999;pointer-events:auto;overflow:visible;will-change:left,top}
 .input-reveal-line{position:relative;width:80px;height:5px;background:transparent;cursor:pointer;overflow:visible}
 .input-reveal-line::before{content:'';position:absolute;inset:0;background:var(--open-line-color);border-radius:999px;transform:scaleX(1);transform-origin:center;transition:transform .28s cubic-bezier(.22,1,.36,1),background-color var(--theme-transition),box-shadow .2s ease;pointer-events:none}
 .input-fixed-reveal:hover .input-reveal-line::before{transform:scaleX(1.16);background:var(--open-line-hover);box-shadow:0 0 8px rgba(0,0,0,.10)}
+body.main-dark .input-fixed-reveal:hover .input-reveal-line::before{box-shadow:none}
 .input-reveal-box{position:absolute;left:50%;bottom:100%;width:32px;height:22px;border-radius:6px 6px 0 0;border:0;background-color:var(--open-box-color);display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;outline:0;box-sizing:border-box;box-shadow:0 -2px 6px rgba(0,0,0,.10);opacity:0;pointer-events:none;transform:translateX(-50%) translateY(5px) scale(.86);transform-origin:bottom center;transition:opacity .2s ease,transform .3s cubic-bezier(.22,1,.36,1),background-color var(--theme-transition),box-shadow .2s ease}
 .input-reveal-box svg{width:14px;height:14px;stroke:var(--open-arrow-color);stroke-width:3;stroke-linecap:round;stroke-linejoin:round;fill:none;flex-shrink:0;pointer-events:none}
 .input-fixed-reveal:hover .input-reveal-box,.input-fixed-reveal:focus-within .input-reveal-box{opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0) scale(1);background-color:var(--open-box-hover)}
 .input-reveal-box:hover{box-shadow:0 -3px 9px rgba(0,0,0,.18)}
 .input-reveal-box:active{transform:translateX(-50%) translateY(0) scale(.94)}
+body.main-dark .input-reveal-box,
+body.main-dark .input-reveal-box:hover{box-shadow:none}
 
 /* ==========================================================================
-   ⚡ FINAL OVERRIDE — highest specificity (html body …)
-   Centre lock + shadow guaranteed in BOTH welcome and chat
+   ⚡ CENTRE LOCK + LIGHT-THEME SHADOW (highest specificity)
    ========================================================================== */
 
 html body .input-container.mode-welcome,
@@ -163,44 +169,33 @@ html body .input-container.mode-chat{
   margin-right:0!important;
 }
 
-/* Base shadow — both modes */
+/* Base shadow — light theme, both modes */
 html body .main-panel .input-container:not(.input-closed),
 html body .input-container.mode-welcome:not(.input-closed),
 html body .input-container.mode-chat:not(.input-closed){
   box-shadow:0 2px 10px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.05)!important;
 }
 
-/* HOVER shadow — both modes */
+/* HOVER shadow — light theme */
 html body .main-panel .input-container:not(.input-closed):hover,
 html body .input-container.mode-welcome:not(.input-closed):hover,
 html body .input-container.mode-chat:not(.input-closed):hover{
   box-shadow:0 6px 22px rgba(0,0,0,.14),0 2px 8px rgba(0,0,0,.08)!important;
 }
 
-/* FOCUS/CLICK shadow — both modes */
+/* FOCUS/CLICK shadow — light theme */
 html body .main-panel .input-container:not(.input-closed):focus-within,
 html body .input-container.mode-welcome:not(.input-closed):focus-within,
 html body .input-container.mode-chat:not(.input-closed):focus-within{
   box-shadow:0 8px 28px rgba(0,0,0,.16),0 3px 10px rgba(0,0,0,.09)!important;
 }
 
-/* Dark mode */
-html body.main-dark .input-container:not(.input-closed){
-  box-shadow:0 2px 12px rgba(0,0,0,.35),0 1px 4px rgba(0,0,0,.22)!important;
-}
-html body.main-dark .input-container:not(.input-closed):hover{
-  box-shadow:0 6px 24px rgba(0,0,0,.5),0 2px 10px rgba(0,0,0,.3)!important;
-}
-html body.main-dark .input-container:not(.input-closed):focus-within{
-  box-shadow:0 8px 30px rgba(0,0,0,.55),0 3px 12px rgba(0,0,0,.35)!important;
-}
-
-/* Closed — no shadow */
+/* Closed — no shadow, any theme */
 html body .input-container.input-closed{
   box-shadow:none!important;background:transparent!important;
 }
 
-/* Border/outline kill — every state */
+/* Border/outline kill — every state, every theme */
 html body .input-container,
 html body .input-container:hover,
 html body .input-container:focus,
@@ -213,6 +208,36 @@ html body .chat-input:focus-visible,
 html body .chat-input:active{
   border:0!important;
   outline:0!important;
+}
+
+/* ==========================================================================
+   🌑 DARK THEME — ZERO SHADOW (base / hover / click, welcome + chat)
+   Highest specificity so chat-main.css overrides bhi beat ho jaate hain.
+   ========================================================================== */
+html body.main-dark .input-container,
+html body.main-dark .input-container:hover,
+html body.main-dark .input-container:focus,
+html body.main-dark .input-container:focus-within,
+html body.main-dark .input-container:active,
+html body.main-dark .main-panel .input-container,
+html body.main-dark .main-panel .input-container:hover,
+html body.main-dark .main-panel .input-container:focus-within,
+html body.main-dark .main-panel .input-container:not(.input-closed),
+html body.main-dark .main-panel .input-container:not(.input-closed):hover,
+html body.main-dark .main-panel .input-container:not(.input-closed):focus-within,
+html body.main-dark .main-panel.chat-active .input-container:not(.input-closed),
+html body.main-dark .main-panel.chat-active .input-container:not(.input-closed):hover,
+html body.main-dark .main-panel.chat-active .input-container:not(.input-closed):focus-within,
+html body.main-dark .main-panel:not(.chat-active) .input-container:not(.input-closed),
+html body.main-dark .main-panel:not(.chat-active) .input-container:not(.input-closed):hover,
+html body.main-dark .main-panel:not(.chat-active) .input-container:not(.input-closed):focus-within,
+html body.main-dark .input-container.mode-welcome:not(.input-closed),
+html body.main-dark .input-container.mode-welcome:not(.input-closed):hover,
+html body.main-dark .input-container.mode-welcome:not(.input-closed):focus-within,
+html body.main-dark .input-container.mode-chat:not(.input-closed),
+html body.main-dark .input-container.mode-chat:not(.input-closed):hover,
+html body.main-dark .input-container.mode-chat:not(.input-closed):focus-within{
+  box-shadow:none!important;
 }
 
 @media(prefers-reduced-motion:reduce){
