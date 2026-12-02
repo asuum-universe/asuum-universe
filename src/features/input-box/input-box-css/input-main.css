@@ -1,9 +1,8 @@
 /* ==========================================================================
-   input-main.css — VAR-DRIVEN POSITION · SAME CENTRE BOTH MODES
-   JS writes --inp-left / --inp-top / --inp-bottom / --inp-shift.
-   ⚡ Light theme: shadow-only feedback (no border, no transform jump)
-   ⚡ Dark theme: ZERO shadow on hover/focus/base
-   ⚡ Closed state: fully invisible (sirf reveal line) — mobile pe bhi
+   input-main.css — INSTANT OPEN/CLOSE · VAR-DRIVEN POSITION
+   ⚡ Closed state: background/shadow/contents INSTANT (no box flash)
+   ⚡ Reveal z-index 90 → sidebar (200) aur mobile overlay (150) ke NEECHE
+   ⚡ .settling class → keyboard dismiss ke waqt smooth glide
    ========================================================================== */
 
 .input-container{
@@ -27,15 +26,19 @@
     top .45s cubic-bezier(.22,1,.36,1),
     bottom .45s cubic-bezier(.22,1,.36,1),
     transform .45s cubic-bezier(.22,1,.36,1),
-    box-shadow .22s ease,
-    background-color var(--theme-transition,.5s ease);
-  will-change:top,bottom,left,width,transform,box-shadow;
+    box-shadow .18s ease;
+  will-change:top,bottom,left,width,transform;
 }
 
+/* ⚡ CLOSED — background/shadow foran gayab, sirf position transition bache */
 .input-container.input-closed{
   background:transparent!important;
   box-shadow:none!important;
   cursor:pointer!important;
+  transition:
+    top .34s cubic-bezier(.22,1,.36,1),
+    bottom .34s cubic-bezier(.22,1,.36,1),
+    transform .34s cubic-bezier(.22,1,.36,1)!important;
 }
 
 /* ── TEXTAREA ── */
@@ -47,11 +50,12 @@
   line-height:1.55;resize:none;overflow-y:auto;
   padding:12px 20px 4px 20px;box-sizing:border-box;
   white-space:pre-wrap;word-wrap:break-word;
-  transition:color var(--theme-transition),opacity .15s ease,max-height .25s ease,padding .25s ease;
+  transition:color var(--theme-transition);
 }
 .input-container.input-closed .chat-input{
   opacity:0;max-height:0!important;min-height:0!important;height:0!important;
   padding:0!important;margin:0!important;pointer-events:none;overflow:hidden;position:absolute;
+  transition:none!important;
 }
 .chat-input::placeholder{color:var(--theme-text-muted);transition:color var(--theme-transition)}
 .input-container:focus-within .chat-input::placeholder{opacity:.6}
@@ -67,11 +71,12 @@
   width:100%;padding:0 12px;margin:0;box-sizing:border-box;
   border-top:.5px solid var(--input-match-border,rgba(0,0,0,.06));
   background:transparent;min-height:44px;overflow:visible;
-  transition:border-color var(--theme-transition),opacity .15s ease,max-height .25s ease;
+  transition:border-color var(--theme-transition);
 }
 .input-container.input-closed .input-actions{
   opacity:0;max-height:0;min-height:0;padding:0!important;margin:0!important;
   border:none;pointer-events:none;overflow:hidden;position:absolute;
+  transition:none!important;
 }
 .action-btn{width:34px;height:34px;min-width:34px;display:flex;align-items:center;justify-content:center;border:0;border-radius:8px;cursor:pointer;color:var(--theme-text-muted);background:transparent;transition:color var(--theme-transition),background .15s ease}
 .action-btn:hover{background:var(--theme-surface-hover);color:var(--theme-text-primary)}
@@ -140,10 +145,20 @@ body.main-dark .input-close-btn{background:#fafafa}
 body.main-dark .input-close-btn svg{color:#0a0a0a}
 body.main-dark .input-close-btn,
 body.main-dark .input-close-btn:hover{box-shadow:none}
-.input-container.input-closed .input-close-btn{display:none!important}
+.input-container.input-closed .input-close-btn{display:none!important;transition:none!important}
 
-/* ── FIXED REVEAL ── */
-.input-fixed-reveal{display:none;align-items:center;justify-content:center;width:120px;height:16px;z-index:99999;pointer-events:auto;overflow:visible;will-change:left,top;background:transparent!important;border:0!important;box-shadow:none!important}
+/* ── FIXED REVEAL ── z-index 90 → sidebar/overlay ke neeche */
+.input-fixed-reveal{
+  display:none;align-items:center;justify-content:center;
+  width:120px;height:16px;z-index:90;
+  pointer-events:auto;overflow:visible;
+  background:transparent!important;border:0!important;box-shadow:none!important;
+  will-change:left,top;
+}
+/* ⚡ Keyboard settle glide */
+.input-fixed-reveal.settling{
+  transition:top .3s cubic-bezier(.22,1,.36,1),left .3s cubic-bezier(.22,1,.36,1);
+}
 .input-reveal-line{position:relative;width:80px;height:5px;background:transparent;cursor:pointer;overflow:visible}
 .input-reveal-line::before{content:'';position:absolute;inset:0;background:var(--open-line-color);border-radius:999px;transform:scaleX(1);transform-origin:center;transition:transform .28s cubic-bezier(.22,1,.36,1),background-color var(--theme-transition),box-shadow .2s ease;pointer-events:none}
 .input-fixed-reveal:hover .input-reveal-line::before{transform:scaleX(1.16);background:var(--open-line-hover);box-shadow:0 0 8px rgba(0,0,0,.10)}
@@ -157,14 +172,12 @@ body.main-dark .input-reveal-box,
 body.main-dark .input-reveal-box:hover{box-shadow:none}
 
 /* ==========================================================================
-   ⚡ CENTRE LOCK + LIGHT-THEME SHADOW
+   CENTRE LOCK + LIGHT-THEME SHADOW
    ========================================================================== */
 html body .input-container.mode-welcome,
 html body .input-container.mode-chat{
   left:var(--inp-left,50%)!important;
-  right:auto!important;
-  margin-left:0!important;
-  margin-right:0!important;
+  right:auto!important;margin-left:0!important;margin-right:0!important;
 }
 html body .main-panel .input-container:not(.input-closed),
 html body .input-container.mode-welcome:not(.input-closed),
@@ -181,29 +194,12 @@ html body .input-container.mode-welcome:not(.input-closed):focus-within,
 html body .input-container.mode-chat:not(.input-closed):focus-within{
   box-shadow:0 8px 28px rgba(0,0,0,.16),0 3px 10px rgba(0,0,0,.09)!important;
 }
-html body .input-container.input-closed{
-  box-shadow:none!important;background:transparent!important;
-}
-html body .input-container,
-html body .input-container:hover,
-html body .input-container:focus,
-html body .input-container:focus-within,
-html body .input-container:active,
-html body .chat-input,
-html body .chat-input:hover,
-html body .chat-input:focus,
-html body .chat-input:focus-visible,
-html body .chat-input:active{
-  border:0!important;
-  outline:0!important;
-}
 
 /* ==========================================================================
-   🔒 ID-LEVEL FINAL WORD  (#app-root = 1 ID → har class-only rule ko haraata
-   hai, chahe input-mobile.css / chat-main.css baad mein load ho)
+   🔒 ID-LEVEL FINAL WORD
    ========================================================================== */
 
-/* 1) CLOSED = fully invisible on EVERY viewport (mobile ka lamba box gone) */
+/* CLOSED = fully invisible + INSTANT (mobile ka box + fade gone) */
 html body #app-root .input-container.input-closed,
 html body.main-dark #app-root .input-container.input-closed{
   background:transparent!important;
@@ -212,9 +208,18 @@ html body.main-dark #app-root .input-container.input-closed{
   box-shadow:none!important;
   backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
   filter:none!important;
+  transition:
+    top .34s cubic-bezier(.22,1,.36,1),
+    bottom .34s cubic-bezier(.22,1,.36,1),
+    transform .34s cubic-bezier(.22,1,.36,1)!important;
+}
+html body #app-root .input-container.input-closed .chat-input,
+html body #app-root .input-container.input-closed .input-actions,
+html body #app-root .input-container.input-closed .input-close-btn{
+  transition:none!important;
 }
 
-/* 2) DARK THEME = ZERO shadow, har state, har mode, har viewport */
+/* DARK = zero shadow */
 html body.main-dark #app-root .input-container,
 html body.main-dark #app-root .input-container:hover,
 html body.main-dark #app-root .input-container:focus,
@@ -226,7 +231,7 @@ html body.main-dark #app-root .input-container.mode-chat{
   box-shadow:none!important;
 }
 
-/* 3) Border/outline kabhi nahi — open state mein bhi (mobile .5px border gone) */
+/* Border/outline never */
 html body #app-root .input-container,
 html body #app-root .input-container:hover,
 html body #app-root .input-container:focus-within,
@@ -236,12 +241,20 @@ html body #app-root .chat-input:focus-visible{
   border:0!important;outline:0!important;
 }
 
-/* 4) Reveal wrapper kabhi box nahi banega */
-html body #app-root ~ .input-fixed-reveal,
+/* Reveal wrapper never a box + sidebar ke neeche */
 html body .input-fixed-reveal{
   background:transparent!important;border:0!important;box-shadow:none!important;
+  z-index:90!important;
+}
+/* Mobile drawer khula → reveal completely hidden */
+html body #sidebar.expanded ~ * .input-fixed-reveal{pointer-events:none}
+@media(max-width:768px){
+  html body:has(#sidebar.expanded) .input-fixed-reveal,
+  html body:has(.sidebar-mobile-overlay.visible) .input-fixed-reveal{
+    display:none!important;opacity:0!important;pointer-events:none!important;
+  }
 }
 
 @media(prefers-reduced-motion:reduce){
-  .input-container,.action-btn,.send-btn,.input-close-btn,.input-reveal-box,.input-reveal-line,.input-reveal-line::before,.chat-input,.input-actions,.provider-dropdown,.provider-trigger,.tree-arrow-wrap,.tree-loading{animation:none!important;transition-duration:.01ms!important}
+  .input-container,.action-btn,.send-btn,.input-close-btn,.input-reveal-box,.input-reveal-line,.input-reveal-line::before,.chat-input,.input-actions,.provider-dropdown,.provider-trigger,.tree-arrow-wrap,.tree-loading,.input-fixed-reveal{animation:none!important;transition-duration:.01ms!important}
 }

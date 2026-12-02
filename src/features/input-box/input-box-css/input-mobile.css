@@ -1,11 +1,8 @@
 /* ==========================================================================
    input-mobile.css — MOBILE VISUAL STYLING
-   Positioning handled by JS (setupResponsiveInput in input-ui.ts)
-   --------------------------------------------------------------------------
-   · Input = wide floating card (10px side gaps, JS)
-   · overflow VISIBLE → provider dropdown input ke bahar fully dikhti hai
-   · Dropdown = COMPACT mobile size, ALWAYS above
-   · Reveal = close button ki EXACT jagah, zero-vibration arrow
+   ⚡ Closed = invisible (sirf reveal line), koi box nahi
+   ⚡ Reveal z-index 90 → sidebar drawer ke neeche
+   ⚡ Border/shadow input-main.css govern karta hai (light/dark)
    ========================================================================== */
 
 @media(max-width:768px){
@@ -19,29 +16,29 @@
     min-height:0!important;
   }
 
+  /* Open state — border/shadow main file se aata hai */
   .input-container{
     background:var(--input-match-bg)!important;
-    border:.5px solid var(--input-match-border)!important;
+    border:0!important;
     border-radius:16px!important;
-    box-shadow:0 2px 14px rgba(0,0,0,.10)!important;
     padding:0 0 5px 0!important;
     overflow:visible!important;
   }
 
+  /* ⚡ CLOSED — kuch bhi visible nahi, sirf tap-target */
   html body .input-container.input-closed,
-  html .main-panel .input-container.input-closed{
-    min-height:46px!important;
-    height:46px!important;
-    background:var(--input-match-bg)!important;
-    border:.5px solid var(--input-match-border)!important;
-    border-radius:16px!important;
-    box-shadow:0 2px 14px rgba(0,0,0,.08)!important;
+  html .main-panel .input-container.input-closed,
+  html body #app-root .input-container.input-closed{
+    min-height:44px!important;
+    height:44px!important;
+    background:transparent!important;
+    background-image:none!important;
+    border:0!important;
+    border-radius:0!important;
+    box-shadow:none!important;
+    backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
     cursor:pointer!important;
     overflow:visible!important;
-  }
-
-  html .main-panel.keyboard-open .input-container{
-    box-shadow:0 4px 20px rgba(0,0,0,.14)!important;
   }
 
   .chat-input{
@@ -50,6 +47,7 @@
     padding:11px 15px 4px 15px;
     border-radius:16px 16px 0 0;
   }
+  .input-container.input-closed .chat-input{transition:none!important}
 
   .input-actions{
     padding:0 10px;
@@ -57,6 +55,7 @@
     overflow:visible!important;
     border-radius:0 0 16px 16px;
   }
+  .input-container.input-closed .input-actions{transition:none!important}
 
   .action-btn,.send-btn{width:34px;height:34px;min-width:34px}
   .send-btn svg{width:14px!important;height:14px!important}
@@ -109,22 +108,23 @@
   .tree-empty,.tree-loading{font-size:.68rem;padding:7px 9px}
   .tree-loading{padding-left:23px}
 
-  /* ── CLOSE BUTTON — fixed geometry ── */
+  /* ── CLOSE BUTTON ── */
   .input-close-btn{width:38px;height:20px;min-height:20px;max-height:20px}
   .input-close-btn svg{width:12px;height:12px}
   .input-close-btn:hover{height:20px;filter:brightness(1.18)}
 
-  /* ── REVEAL — stable band, zero-vibration arrow ── */
+  /* ── REVEAL — sirf line, sidebar ke NEECHE ── */
   html body .input-fixed-reveal{
     position:fixed!important;
     width:112px!important;
     height:16px!important;
-    left:50%!important;
     right:auto!important;
     bottom:auto!important;
-    transform:translateX(-50%)!important;
-    z-index:99999;
+    z-index:90!important;
     overflow:visible!important;
+    background:transparent!important;
+    border:0!important;
+    box-shadow:none!important;
   }
   .input-reveal-line{width:68px;height:5px}
   .input-fixed-reveal:hover .input-reveal-line::before{transform:scaleX(1.14)}
@@ -134,6 +134,12 @@
   }
   .input-reveal-box svg{width:12px;height:12px}
   .input-reveal-box:hover{height:20px;transform:translateX(-50%) translateY(0) scale(1)}
+
+  /* Drawer khula → reveal gayab */
+  html body:has(#sidebar.expanded) .input-fixed-reveal,
+  html body:has(.sidebar-mobile-overlay.visible) .input-fixed-reveal{
+    display:none!important;opacity:0!important;pointer-events:none!important;
+  }
 
   html .main-panel.chat-active .chat-messages{
     padding-bottom:calc(122px + env(safe-area-inset-bottom,0px))!important;
@@ -146,10 +152,14 @@
     padding:0 0 4px 0!important;
   }
   html body .input-container.input-closed,
-  html .main-panel .input-container.input-closed{
+  html .main-panel .input-container.input-closed,
+  html body #app-root .input-container.input-closed{
     min-height:44px!important;
     height:44px!important;
-    border-radius:15px!important;
+    border-radius:0!important;
+    background:transparent!important;
+    border:0!important;
+    box-shadow:none!important;
   }
 
   .chat-input{
@@ -187,7 +197,7 @@
   .input-close-btn svg{width:11px;height:11px}
   .input-close-btn:hover{height:18px}
 
-  html body .input-fixed-reveal{width:104px!important;height:16px!important}
+  html body .input-fixed-reveal{width:104px!important;height:16px!important;z-index:90!important}
   .input-reveal-line{width:62px;height:4px}
   .input-reveal-box{
     width:28px;height:18px;
@@ -204,5 +214,5 @@
 @media(prefers-reduced-motion:reduce){
   .input-container,.action-btn,.send-btn,.input-close-btn,.input-reveal-box,
   .input-reveal-line,.input-reveal-line::before,.chat-input,.input-actions,.provider-dropdown,
-  .provider-trigger,.tree-arrow-wrap,.tree-loading{animation:none!important;transition:none!important}
+  .provider-trigger,.tree-arrow-wrap,.tree-loading,.input-fixed-reveal{animation:none!important;transition:none!important}
 }

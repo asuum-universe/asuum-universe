@@ -1,10 +1,9 @@
 /**
- * input-ui.ts — VAR-DRIVEN POSITIONING · PANEL-SYNCED REVEAL · THEME-AWARE SHADOW
- * ✅ Welcome: top 46% · Chat: bottom 20px — same horizontal centre in both
- * ✅ Reveal line: x follows panel centre (sidebar open/close pe frame-perfect slide),
- *    y locked to the close-button position captured before collapse
- * ✅ Dark theme: zero shadow (CSS handles it) — hover/click pe kuch nahi banta
- * ✅ Sidebar toggle ticker → input box + reveal line header/chat ke saath move
+ * input-ui.ts — INSTANT OPEN/CLOSE · SMART REVEAL ANCHOR · SIDEBAR-SAFE
+ * ✅ Close = instant (no box flash), keyboard foran dismiss
+ * ✅ Bottom-anchored (chat/mobile): reveal container ke bottom ko follow → smooth glide down
+ * ✅ Centred (desktop welcome): reveal close-button ki jagah pe locked
+ * ✅ Mobile sidebar open → reveal hidden (z-index bhi sidebar se neeche)
  */
 import { eventBus } from '../../../event-bus';
 import { getAllSavedProviders } from '../../../core/crypto';
@@ -17,6 +16,7 @@ const WELCOME_TOP_DESKTOP = '46%';
 const WELCOME_TOP_MOBILE = '44%';
 const CHAT_BOTTOM_DESKTOP = '20px';
 const SIDEBAR_ANIM_MS = 460;
+const KEYBOARD_SETTLE_MS = 520;
 
 const ICON_MINIMIZE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
 const ICON_EXPAND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`;
@@ -35,20 +35,27 @@ function save(key: string, val: string): void { try { localStorage.setItem(key, 
 function isMobileView(): boolean { return window.matchMedia(`(max-width: ${MOBILE_BP}px)`).matches; }
 function emitGeometry(): void { document.dispatchEvent(new CustomEvent('asuum:input-geometry')); }
 
-/** Live panel centre — sidebar animation ke har frame pe badalta hai */
 function panelCentreX(): number {
   const p = document.getElementById('mainPanel');
   const r = p?.getBoundingClientRect();
   return r && r.width > 0 ? r.left + r.width / 2 : window.innerWidth / 2;
 }
 
+/** Mobile drawer / overlay open hai? */
+function mobileSidebarOpen(): boolean {
+  if (!isMobileView()) return false;
+  const sb = document.getElementById('sidebar');
+  if (sb && sb.classList.contains('expanded')) return true;
+  const ov = document.querySelector('.sidebar-mobile-overlay');
+  return !!ov && ov.classList.contains('visible');
+}
+
 export function getSelectedProvider(): string { return selectedProviderId; }
 export function getSelectedModel(): string { return selectedModelId; }
 
 /* ─────────────────────────────────────────────────────────────
-   GEOMETRY — JS writes CSS vars, stylesheet consumes them.
-   left/width frame-synced (no CSS transition) so the box widens
-   exactly with header + chat screen during sidebar animation.
+   GEOMETRY — keyboard lift SIRF jab input open ho.
+   Closed = resting bottom foran (keyboard dismiss ke saath slide).
    ───────────────────────────────────────────────────────────── */
 function setupResponsiveInput(
   inputContainer: HTMLElement,
@@ -89,7 +96,6 @@ function setupResponsiveInput(
     const panelWidth = r && r.width > 0 ? r.width : window.innerWidth;
     const width = mobile ? Math.max(220, panelWidth - 20) : Math.min(panelWidth * 0.9, 760);
 
-    /* SAME centre formula in BOTH modes — identical pixel */
     const centerX = Math.round(panelLeft + panelWidth / 2);
     sv('--inp-left', `${centerX}px`);
     sv('left', `${centerX}px`);
@@ -105,25 +111,30 @@ function setupResponsiveInput(
       sv('--inp-top', mobile ? WELCOME_TOP_MOBILE : WELCOME_TOP_DESKTOP);
       sv('--inp-bottom', 'auto');
       sv('--inp-shift', '-50%');
-      panelEl?.classList.remove('keyboard-open');
+      if (!mobile) panelEl?.classList.remove('keyboard-open');
     } else {
-      let bottom = mobile ? 'calc(12px + env(safe-area-inset-bottom, 0px))' : CHAT_BOTTOM_DESKTOP;
-      if (mobile) {
-        const vv = window.visualViewport;
-        const kb = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0;
-        if (kb > 80) bottom = `${kb + 10}px`;
-        panelEl?.classList.toggle('keyboard-open', kb > 80);
-        if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
-        if (kb > 80 && isOpen()) {
-          const cm = document.querySelector('.chat-messages');
-          if (cm) cm.scrollTop = cm.scrollHeight;
-        }
-      } else {
+      sv('--inp-top', 'auto');
+      sv('--inp-shift', '0px');
+      if (!mobile) {
+        sv('--inp-bottom', CHAT_BOTTOM_DESKTOP);
         panelEl?.classList.remove('keyboard-open');
       }
+    }
+
+    if (mobile) {
+      const vv = window.visualViewport;
+      const kb = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0;
+      /* ⚡ Lift sirf jab OPEN ho. Closed → foran resting bottom. */
+      const lifted = kb > 80 && isOpen();
+      panelEl?.classList.toggle('keyboard-open', lifted);
+      sv('--inp-bottom', lifted ? `${kb + 10}px` : 'calc(12px + env(safe-area-inset-bottom, 0px))');
       sv('--inp-top', 'auto');
-      sv('--inp-bottom', bottom);
       sv('--inp-shift', '0px');
+      if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
+      if (lifted) {
+        const cm = document.querySelector('.chat-messages');
+        if (cm) cm.scrollTop = cm.scrollHeight;
+      }
     }
   };
 
@@ -154,7 +165,7 @@ function setupResponsiveInput(
     window.visualViewport.addEventListener('scroll', schedule);
   }
   inputField.addEventListener('focus', () => { [0, 80, 200, 360].forEach(d => setTimeout(schedule, d)); });
-  inputField.addEventListener('blur', () => { [0, 120, 300].forEach(d => setTimeout(schedule, d)); });
+  inputField.addEventListener('blur', () => { [0, 60, 160, 320].forEach(d => setTimeout(schedule, d)); });
   document.addEventListener('asuum:chat-mode', () => setTimeout(schedule, 60));
   document.addEventListener('asuum:message-sent', () => { [0, 80, 240].forEach(d => setTimeout(schedule, d)); });
 
@@ -165,7 +176,7 @@ function setupResponsiveInput(
 }
 
 export function initializeInputUI(): void {
-  console.log('⌨️ Input UI (panel-synced reveal · dark theme shadow-free)');
+  console.log('⌨️ Input UI (instant close · smart reveal · sidebar-safe)');
 
   const inputField = document.querySelector('.chat-input') as HTMLTextAreaElement | null;
   const sendBtn = document.getElementById('sendBtn') as HTMLButtonElement | null;
@@ -360,19 +371,27 @@ export function initializeInputUI(): void {
   const REVEAL_H = 16;
 
   /**
-   * ⚡ Anchor model:
-   *   dx = close-button centre se panel-centre ka horizontal offset (usually 0)
-   *   y  = close-button ka absolute viewport Y (close se PEHLE capture, locked)
-   * Isse sidebar open/close pe x panel ke saath slide karta hai,
-   * aur y exactly wahin rehta hai jahan close button tha.
+   * ⚡ SMART ANCHOR
+   *  dx   = panel-centre se horizontal offset (sidebar ke saath slide)
+   *  absY = desktop-welcome (vertically centred) → locked absolute Y
+   *  dy   = chat / mobile (bottom-anchored) → container.bottom se offset,
+   *         isliye keyboard band hone pe line container ke saath neeche glide karti hai
    */
-  interface RevealAnchor { dx: number; y: number }
+  interface RevealAnchor { dx: number; absY: number | null; dy: number }
   let revealAnchor: RevealAnchor | null = null;
+
+  const bottomAnchored = (): boolean => {
+    const p = document.getElementById('mainPanel');
+    return isMobileView() || (!!p && p.classList.contains('chat-active'));
+  };
 
   const placeReveal = (): void => {
     if (!revealAnchor) return;
+    if (mobileSidebarOpen()) { fixedReveal.style.display = 'none'; return; }
+    const c = inputContainer.getBoundingClientRect();
     const x = panelCentreX() + revealAnchor.dx;
-    const y = revealAnchor.y;
+    const y = revealAnchor.absY !== null ? revealAnchor.absY : (c.bottom + revealAnchor.dy);
+    if (!Number.isFinite(y) || c.width <= 0) return;
     const topValue = `max(2px, min(${Math.round(y - REVEAL_H / 2)}px, calc(100% - ${REVEAL_H}px - env(safe-area-inset-bottom, 0px))))`;
     fixedReveal.style.cssText =
       `position:fixed!important;display:flex!important;height:${REVEAL_H}px!important;` +
@@ -380,24 +399,31 @@ export function initializeInputUI(): void {
       `right:auto!important;transform:translateX(-50%)!important;overflow:visible!important;`;
   };
 
-  const hideReveal = (): void => { fixedReveal.style.display = 'none'; };
+  const hideReveal = (): void => {
+    fixedReveal.classList.remove('settling');
+    fixedReveal.style.display = 'none';
+  };
   hideReveal();
 
   const repositionRevealIfClosed = (): void => {
     if (inputOpen) return;
+    if (mobileSidebarOpen()) { fixedReveal.style.display = 'none'; return; }
     if (!revealAnchor) {
       const c = inputContainer.getBoundingClientRect();
       if (c.width <= 0) return;
-      revealAnchor = { dx: 0, y: c.bottom - (closeBtn.offsetHeight || 20) / 2 };
+      revealAnchor = bottomAnchored()
+        ? { dx: 0, absY: null, dy: -(closeBtn.offsetHeight || 20) / 2 }
+        : { dx: 0, absY: c.bottom - (closeBtn.offsetHeight || 20) / 2, dy: 0 };
     }
     placeReveal();
   };
 
-  /* ⚡ Sidebar animation ticker — har frame input + reveal ko panel se sync karta hai */
+  /* ⚡ Layout ticker — sidebar / keyboard settle ke dauraan har frame sync */
   let followRaf: number | null = null;
   let followUntil = 0;
-  const followLayout = (ms: number): void => {
+  const followLayout = (ms: number, glide = false): void => {
     followUntil = Math.max(followUntil, performance.now() + ms);
+    if (glide) fixedReveal.classList.add('settling');
     if (followRaf !== null) return;
     const tick = (): void => {
       inputApi.refresh();
@@ -406,6 +432,7 @@ export function initializeInputUI(): void {
         followRaf = requestAnimationFrame(tick);
       } else {
         followRaf = null;
+        fixedReveal.classList.remove('settling');
         inputApi.refresh();
         repositionRevealIfClosed();
       }
@@ -413,56 +440,67 @@ export function initializeInputUI(): void {
     followRaf = requestAnimationFrame(tick);
   };
 
+  /* Sidebar watch → mobile pe reveal hide, desktop pe frame-sync */
   const sidebarEl = document.getElementById('sidebar');
   if (sidebarEl && typeof MutationObserver !== 'undefined') {
-    new MutationObserver(() => followLayout(SIDEBAR_ANIM_MS))
+    new MutationObserver(() => { repositionRevealIfClosed(); followLayout(SIDEBAR_ANIM_MS); })
       .observe(sidebarEl, { attributes: true, attributeFilter: ['class', 'style'] });
   }
+  const mobileOverlay = document.querySelector('.sidebar-mobile-overlay');
+  if (mobileOverlay && typeof MutationObserver !== 'undefined') {
+    new MutationObserver(() => repositionRevealIfClosed())
+      .observe(mobileOverlay, { attributes: true, attributeFilter: ['class'] });
+  }
   const sidebarToggle = document.getElementById('sidebarToggle');
-  if (sidebarToggle) sidebarToggle.addEventListener('click', () => followLayout(SIDEBAR_ANIM_MS));
-  document.addEventListener('asuum:sidebar-toggle', () => followLayout(SIDEBAR_ANIM_MS));
+  if (sidebarToggle) sidebarToggle.addEventListener('click', () => { repositionRevealIfClosed(); followLayout(SIDEBAR_ANIM_MS); });
+  document.addEventListener('asuum:sidebar-toggle', () => { repositionRevealIfClosed(); followLayout(SIDEBAR_ANIM_MS); });
 
   /* Mode switch → anchor invalidate */
   document.addEventListener('asuum:welcome-mode', () => {
     revealAnchor = null;
     if (inputOpen) { hideReveal(); inputApi.refresh(); followLayout(220); return; }
     inputOpen = true; hideReveal(); inputApi.refresh();
-    setTimeout(() => {
+    requestAnimationFrame(() => {
       inputField.style.height = ''; inputField.style.minHeight = '';
       inputField.style.maxHeight = ''; inputField.style.overflowY = '';
       inputApi.refresh();
-    }, 60);
+    });
   });
   document.addEventListener('asuum:chat-mode', () => { revealAnchor = null; followLayout(220); });
 
   let lastToggleAt = 0;
   const toggleInput = (e?: Event): void => {
     if (e) { e.stopPropagation(); e.preventDefault(); }
-    const now = Date.now(); if (now - lastToggleAt < 300) return; lastToggleAt = now;
+    const now = Date.now(); if (now - lastToggleAt < 220) return; lastToggleAt = now;
     inputOpen = !inputOpen; closeDropdown();
 
     if (inputOpen) {
-      revealAnchor = null; hideReveal(); inputApi.refresh();
-      setTimeout(() => {
-        inputField.style.height = ''; inputField.style.minHeight = '';
-        inputField.style.maxHeight = ''; inputField.style.overflowY = '';
-        inputField.focus(); inputApi.refresh();
-      }, 60);
-    } else {
-      /* Close se PEHLE button centre capture → dx (panel-relative) + y (locked) */
-      const btnR = closeBtn.getBoundingClientRect();
-      const cx = panelCentreX();
-      if (btnR.width > 0 && btnR.height > 0) {
-        revealAnchor = { dx: (btnR.left + btnR.width / 2) - cx, y: btnR.top + btnR.height / 2 };
-      } else {
-        const c = inputContainer.getBoundingClientRect();
-        revealAnchor = { dx: 0, y: c.bottom - (closeBtn.offsetHeight || 20) / 2 };
-      }
-      inputField.blur();
+      /* ⚡ INSTANT OPEN */
+      revealAnchor = null; hideReveal();
+      inputField.style.height = ''; inputField.style.minHeight = '';
+      inputField.style.maxHeight = ''; inputField.style.overflowY = '';
       inputApi.refresh();
-      requestAnimationFrame(placeReveal);
-      setTimeout(placeReveal, 120);
-      setTimeout(placeReveal, 320);
+      requestAnimationFrame(() => { inputField.focus(); inputApi.refresh(); });
+    } else {
+      /* ⚡ INSTANT CLOSE + keyboard foran dismiss */
+      const btnR = closeBtn.getBoundingClientRect();
+      const contR = inputContainer.getBoundingClientRect();
+      const cx = panelCentreX();
+      const btnCy = btnR.height > 0 ? btnR.top + btnR.height / 2 : contR.bottom - (closeBtn.offsetHeight || 20) / 2;
+      const btnCx = btnR.width > 0 ? btnR.left + btnR.width / 2 : cx;
+
+      revealAnchor = bottomAnchored()
+        ? { dx: btnCx - cx, absY: null, dy: btnCy - contR.bottom }
+        : { dx: btnCx - cx, absY: btnCy, dy: 0 };
+
+      inputField.blur();
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body) active.blur();
+
+      inputApi.refresh();                 /* closed → resting bottom foran */
+      requestAnimationFrame(placeReveal); /* line foran dikhe */
+      /* Keyboard dismiss ke dauraan line container ke saath neeche glide */
+      followLayout(KEYBOARD_SETTLE_MS, true);
     }
   };
 
@@ -477,8 +515,8 @@ export function initializeInputUI(): void {
   });
 
   window.addEventListener('resize', () => { repositionRevealIfClosed(); followLayout(200); });
-  window.addEventListener('orientationchange', () => { setTimeout(() => { repositionRevealIfClosed(); followLayout(200); }, 150); });
-  window.visualViewport?.addEventListener('resize', () => { setTimeout(repositionRevealIfClosed, 60); });
+  window.addEventListener('orientationchange', () => { setTimeout(() => { revealAnchor = null; repositionRevealIfClosed(); followLayout(240); }, 150); });
+  window.visualViewport?.addEventListener('resize', () => { repositionRevealIfClosed(); if (!inputOpen) followLayout(180, true); });
   document.addEventListener('asuum:input-geometry', repositionRevealIfClosed);
 
   const autoResize = (): void => {
