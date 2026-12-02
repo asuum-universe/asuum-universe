@@ -18,6 +18,7 @@
   --input-match-bg:#f4f4f5;--input-match-border:rgba(0,0,0,0.06);
   --open-line-color:#27272a;--open-line-hover:#3f3f46;--open-box-color:#27272a;--open-box-hover:#3f3f46;
   --open-arrow-color:#ffffff;--open-arrow-hover:#e4e4e7;
+  color-scheme:light;
 }
 
 /* ===== DARK THEME ===== */
@@ -36,6 +37,22 @@ body.main-dark{
   --open-line-color:#fafafa;--open-line-hover:#ffffff;--open-box-color:#fafafa;--open-box-hover:#ffffff;
   --open-arrow-color:#0a0a0a;--open-arrow-hover:#18181b;
 }
+html.asuum-dark{color-scheme:dark}
+
+/* ==========================================================================
+   ⚡ THEME SWITCH FREEZE — flicker ka permanent ilaaj
+   Theme swap ke waqt SAARI transitions 0 → koi element mid-flight
+   animation dobara start nahi karta → brightness wave khatam.
+   Animations (typewriter, cursor, shimmer) chalti rehti hain.
+   ========================================================================== */
+html.theme-switching{--theme-transition:0s}
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after{
+  transition:none!important;
+  transition-duration:0s!important;
+  transition-delay:0s!important;
+}
 
 /* ===== SIDEBAR ===== */
 :root{--sidebar-bg:#0a0a0a;--sidebar-text:#fafafa;--sidebar-text-muted:#a1a1aa;--sidebar-border:rgba(255,255,255,0.06);--sidebar-hover:rgba(255,255,255,0.06);--sidebar-active:rgba(255,255,255,0.08);--sidebar-icon-filter:drop-shadow(0 0 2px rgba(255,255,255,0.15));--sidebar-avatar-bg:linear-gradient(135deg,#1a1a1a,#27272a);--sidebar-avatar-border:#2a2a2a;--sidebar-toggle-bg:transparent;--sidebar-toggle-hover:rgba(255,255,255,0.08);--sidebar-toggle-icon:#71717a}
@@ -49,7 +66,6 @@ button,input,textarea,select{font-family:inherit;font-size:inherit}
 button{cursor:pointer}
 a{text-decoration:none;color:inherit}
 
-/* ✅ 100dvh → keyboard/browser-chrome ke saath shell resize hota hai */
 #app-root{display:flex;flex-direction:row;width:100vw;height:100vh;height:100dvh;padding:4px;gap:4px;overflow:hidden;position:relative}
 .sidebar{flex:0 0 auto;align-self:stretch;min-height:0;position:relative;z-index:10;background:var(--sidebar-bg)!important;transition:width .4s cubic-bezier(.16,1,.3,1),background-color var(--theme-transition)}
 .main-area{flex:1 1 0%;min-width:0;min-height:0;position:relative;display:flex;flex-direction:column;overflow:hidden;border-radius:8px;background:var(--theme-bg);transition:background-color var(--theme-transition);margin-right:-4px}
@@ -85,8 +101,7 @@ body.main-dark .theme-toggle-btn .icon-sun{opacity:1;transform:rotate(0deg) scal
 :focus:not(:focus-visible){outline:none}
 
 /* ==========================================================================
-   MOBILE SCROLL LOCK — keyboard khulne par page scroll NAHI hoga
-   body fixed → iOS rubber-band / auto-scroll-to-input band
+   MOBILE SCROLL LOCK
    ========================================================================== */
 @media(max-width:768px){
   html,body{position:fixed;inset:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;-webkit-overflow-scrolling:auto}

@@ -3,7 +3,7 @@
    JS writes --inp-left / --inp-top / --inp-bottom / --inp-shift.
    ⚡ Light theme: shadow-only feedback (no border, no transform jump)
    ⚡ Dark theme: ZERO shadow on hover/focus/base
-   ⚡ left/width are frame-synced (no transition) → sidebar ke saath exact slide
+   ⚡ Closed state: fully invisible (sirf reveal line) — mobile pe bhi
    ========================================================================== */
 
 .input-container{
@@ -142,9 +142,8 @@ body.main-dark .input-close-btn,
 body.main-dark .input-close-btn:hover{box-shadow:none}
 .input-container.input-closed .input-close-btn{display:none!important}
 
-/* ── FIXED REVEAL ──
-   left/top frame-synced by JS (no transition) → sidebar ke saath exact glide */
-.input-fixed-reveal{display:none;align-items:center;justify-content:center;width:120px;height:16px;z-index:99999;pointer-events:auto;overflow:visible;will-change:left,top}
+/* ── FIXED REVEAL ── */
+.input-fixed-reveal{display:none;align-items:center;justify-content:center;width:120px;height:16px;z-index:99999;pointer-events:auto;overflow:visible;will-change:left,top;background:transparent!important;border:0!important;box-shadow:none!important}
 .input-reveal-line{position:relative;width:80px;height:5px;background:transparent;cursor:pointer;overflow:visible}
 .input-reveal-line::before{content:'';position:absolute;inset:0;background:var(--open-line-color);border-radius:999px;transform:scaleX(1);transform-origin:center;transition:transform .28s cubic-bezier(.22,1,.36,1),background-color var(--theme-transition),box-shadow .2s ease;pointer-events:none}
 .input-fixed-reveal:hover .input-reveal-line::before{transform:scaleX(1.16);background:var(--open-line-hover);box-shadow:0 0 8px rgba(0,0,0,.10)}
@@ -158,9 +157,8 @@ body.main-dark .input-reveal-box,
 body.main-dark .input-reveal-box:hover{box-shadow:none}
 
 /* ==========================================================================
-   ⚡ CENTRE LOCK + LIGHT-THEME SHADOW (highest specificity)
+   ⚡ CENTRE LOCK + LIGHT-THEME SHADOW
    ========================================================================== */
-
 html body .input-container.mode-welcome,
 html body .input-container.mode-chat{
   left:var(--inp-left,50%)!important;
@@ -168,34 +166,24 @@ html body .input-container.mode-chat{
   margin-left:0!important;
   margin-right:0!important;
 }
-
-/* Base shadow — light theme, both modes */
 html body .main-panel .input-container:not(.input-closed),
 html body .input-container.mode-welcome:not(.input-closed),
 html body .input-container.mode-chat:not(.input-closed){
   box-shadow:0 2px 10px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.05)!important;
 }
-
-/* HOVER shadow — light theme */
 html body .main-panel .input-container:not(.input-closed):hover,
 html body .input-container.mode-welcome:not(.input-closed):hover,
 html body .input-container.mode-chat:not(.input-closed):hover{
   box-shadow:0 6px 22px rgba(0,0,0,.14),0 2px 8px rgba(0,0,0,.08)!important;
 }
-
-/* FOCUS/CLICK shadow — light theme */
 html body .main-panel .input-container:not(.input-closed):focus-within,
 html body .input-container.mode-welcome:not(.input-closed):focus-within,
 html body .input-container.mode-chat:not(.input-closed):focus-within{
   box-shadow:0 8px 28px rgba(0,0,0,.16),0 3px 10px rgba(0,0,0,.09)!important;
 }
-
-/* Closed — no shadow, any theme */
 html body .input-container.input-closed{
   box-shadow:none!important;background:transparent!important;
 }
-
-/* Border/outline kill — every state, every theme */
 html body .input-container,
 html body .input-container:hover,
 html body .input-container:focus,
@@ -211,33 +199,47 @@ html body .chat-input:active{
 }
 
 /* ==========================================================================
-   🌑 DARK THEME — ZERO SHADOW (base / hover / click, welcome + chat)
-   Highest specificity so chat-main.css overrides bhi beat ho jaate hain.
+   🔒 ID-LEVEL FINAL WORD  (#app-root = 1 ID → har class-only rule ko haraata
+   hai, chahe input-mobile.css / chat-main.css baad mein load ho)
    ========================================================================== */
-html body.main-dark .input-container,
-html body.main-dark .input-container:hover,
-html body.main-dark .input-container:focus,
-html body.main-dark .input-container:focus-within,
-html body.main-dark .input-container:active,
-html body.main-dark .main-panel .input-container,
-html body.main-dark .main-panel .input-container:hover,
-html body.main-dark .main-panel .input-container:focus-within,
-html body.main-dark .main-panel .input-container:not(.input-closed),
-html body.main-dark .main-panel .input-container:not(.input-closed):hover,
-html body.main-dark .main-panel .input-container:not(.input-closed):focus-within,
-html body.main-dark .main-panel.chat-active .input-container:not(.input-closed),
-html body.main-dark .main-panel.chat-active .input-container:not(.input-closed):hover,
-html body.main-dark .main-panel.chat-active .input-container:not(.input-closed):focus-within,
-html body.main-dark .main-panel:not(.chat-active) .input-container:not(.input-closed),
-html body.main-dark .main-panel:not(.chat-active) .input-container:not(.input-closed):hover,
-html body.main-dark .main-panel:not(.chat-active) .input-container:not(.input-closed):focus-within,
-html body.main-dark .input-container.mode-welcome:not(.input-closed),
-html body.main-dark .input-container.mode-welcome:not(.input-closed):hover,
-html body.main-dark .input-container.mode-welcome:not(.input-closed):focus-within,
-html body.main-dark .input-container.mode-chat:not(.input-closed),
-html body.main-dark .input-container.mode-chat:not(.input-closed):hover,
-html body.main-dark .input-container.mode-chat:not(.input-closed):focus-within{
+
+/* 1) CLOSED = fully invisible on EVERY viewport (mobile ka lamba box gone) */
+html body #app-root .input-container.input-closed,
+html body.main-dark #app-root .input-container.input-closed{
+  background:transparent!important;
+  background-image:none!important;
+  border:0!important;outline:0!important;
   box-shadow:none!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  filter:none!important;
+}
+
+/* 2) DARK THEME = ZERO shadow, har state, har mode, har viewport */
+html body.main-dark #app-root .input-container,
+html body.main-dark #app-root .input-container:hover,
+html body.main-dark #app-root .input-container:focus,
+html body.main-dark #app-root .input-container:focus-within,
+html body.main-dark #app-root .input-container:active,
+html body.main-dark #app-root .input-container.input-closed,
+html body.main-dark #app-root .input-container.mode-welcome,
+html body.main-dark #app-root .input-container.mode-chat{
+  box-shadow:none!important;
+}
+
+/* 3) Border/outline kabhi nahi — open state mein bhi (mobile .5px border gone) */
+html body #app-root .input-container,
+html body #app-root .input-container:hover,
+html body #app-root .input-container:focus-within,
+html body #app-root .chat-input,
+html body #app-root .chat-input:focus,
+html body #app-root .chat-input:focus-visible{
+  border:0!important;outline:0!important;
+}
+
+/* 4) Reveal wrapper kabhi box nahi banega */
+html body #app-root ~ .input-fixed-reveal,
+html body .input-fixed-reveal{
+  background:transparent!important;border:0!important;box-shadow:none!important;
 }
 
 @media(prefers-reduced-motion:reduce){

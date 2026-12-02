@@ -24,6 +24,7 @@ body.main-dark .main-panel{box-shadow:0 4px 20px rgba(0,0,0,.3)}
 }
 .main-panel.chat-active .welcome-hero-container{opacity:0;pointer-events:none}
 
+/* ⚡ TEXT SHADOW COMPLETELY REMOVED — light + dark, dono */
 .welcome-line{
   font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;
   font-size:1.8rem;font-weight:800;
@@ -33,18 +34,21 @@ body.main-dark .main-panel{box-shadow:0 4px 20px rgba(0,0,0,.3)}
   display:flex;align-items:center;justify-content:center;
   white-space:nowrap;opacity:0;
   animation:fadeInUp .6s cubic-bezier(.22,1,.36,1) .3s forwards;
-  text-shadow:0 1px 20px rgba(255,255,255,.8);
-  transition:color var(--theme-transition,.7s cubic-bezier(.4,0,.2,1)),text-shadow var(--theme-transition,.7s cubic-bezier(.4,0,.2,1)),font-size .28s ease;
+  text-shadow:none!important;
+  filter:none!important;
+  transition:color var(--theme-transition,.7s cubic-bezier(.4,0,.2,1)),font-size .28s ease;
 }
-body.main-dark .welcome-line{text-shadow:0 1px 20px rgba(0,0,0,.4)}
+body.main-dark .welcome-line{text-shadow:none!important;filter:none!important}
 
 .welcome-line.subtitle-line{
   font-size:.95rem;font-weight:600;
   color:var(--theme-welcome-subtitle);
   min-height:1.4rem;margin-bottom:0;letter-spacing:-.01em;
   animation-delay:.5s;
+  text-shadow:none!important;filter:none!important;
   transition:color var(--theme-transition,.7s cubic-bezier(.4,0,.2,1)),font-size .28s ease;
 }
+body.main-dark .welcome-line.subtitle-line{text-shadow:none!important;filter:none!important}
 
 @keyframes fadeInUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
 
@@ -53,6 +57,7 @@ body.main-dark .welcome-line{text-shadow:0 1px 20px rgba(0,0,0,.4)}
   background:var(--theme-cursor);margin-left:2px;
   animation:cursorBlink 1s ease-in-out infinite;
   vertical-align:middle;border-radius:1px;
+  box-shadow:none!important;
   transition:background var(--theme-transition,.7s cubic-bezier(.4,0,.2,1)),height .28s ease;
 }
 .welcome-line.subtitle-line .typewriter-cursor{height:1.1rem;background:var(--theme-text-muted)}
@@ -61,7 +66,14 @@ body.main-dark .welcome-line{text-shadow:0 1px 20px rgba(0,0,0,.4)}
 
 .main-panel.animations-paused .typewriter-cursor{animation-play-state:paused!important}
 
-/* ⚠️ INPUT POSITIONING REMOVED — sab input-main.css mein hai */
+/* 🔒 ID-level guarantee — koi bhi mobile/other sheet shadow wapas na laaye */
+html body #app-root .welcome-line,
+html body #app-root .welcome-line.subtitle-line,
+html body.main-dark #app-root .welcome-line,
+html body.main-dark #app-root .welcome-line.subtitle-line{
+  text-shadow:none!important;
+  filter:none!important;
+}
 
 @media(prefers-reduced-motion:reduce){
   .welcome-line{animation:none!important;opacity:1!important}

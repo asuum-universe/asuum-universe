@@ -1,9 +1,10 @@
-/** welcome-ui.ts — V1 + FORCED SINGLE-FRAME THEME TRANSITION */
+/** welcome-ui.ts — V2 · ATOMIC THEME SWAP (zero flicker) */
 import{PerformanceMonitor}from'../../../core/performance';
 
 const TEXTS={welcome:{line1:'Welcome to Asuum',line2:'Your personal AI assistant & workspace',final:'How can I help you today?'}};
 const MAIN_THEME_KEY='asuum_main_theme';
 let seqId=0,lastMode='',jellyInjected=false,updating=false;
+let themeSwapToken=0;
 
 export function setExplicitNewTabClicked(_v:boolean):void{}
 export function injectNewTabColor(_dot:string,_hover:string,_active:string):void{}
@@ -11,45 +12,67 @@ export function clearInjectedColor():void{}
 
 function getStoredMainTheme():'light'|'dark'|null{try{return localStorage.getItem(MAIN_THEME_KEY) as 'light'|'dark'|null}catch{return null}}
 function getSystemTheme():'light'|'dark'{return window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'}
-function applyMainTheme(theme:'light'|'dark'):void{if(theme==='dark')document.body.classList.add('main-dark');else document.body.classList.remove('main-dark')}
-function initMainTheme():void{const stored=getStoredMainTheme();const theme=stored||getSystemTheme();applyMainTheme(theme);window.matchMedia('(prefers-color-scheme:dark)').addEventListener('change',(e)=>{if(!getStoredMainTheme())applyMainTheme(e.matches?'dark':'light')})}
+
+function applyMainTheme(theme:'light'|'dark'):void{
+  const root=document.documentElement;
+  if(theme==='dark'){document.body.classList.add('main-dark');root.classList.add('asuum-dark')}
+  else{document.body.classList.remove('main-dark');root.classList.remove('asuum-dark')}
+  /* Native scrollbars / form controls bhi instantly match karein */
+  root.style.colorScheme=theme;
+}
 
 /**
- * ✅ EXPORTED for use in three-line menu toggle
- * FORCED SINGLE-FRAME THEME TRANSITION
+ * ⚡ ATOMIC THEME SWAP
+ * 1. Freeze class → saari transitions 0 (animations chalti rehti hain)
+ * 2. Theme class swap + colorScheme
+ * 3. EK forced reflow (50-element getComputedStyle loop nahi)
+ * 4. Do frame baad freeze hatao → koi mid-flight transition restart nahi
+ * Token guard: rapid toggles pe purana cleanup naye swap ko tod nahi sakta.
  */
-export function toggleMainTheme():void{
-  const isDark=document.body.classList.contains('main-dark');
-  const newTheme=isDark?'light':'dark';
-  document.documentElement.style.setProperty('--theme-transition','0s');
-  applyMainTheme(newTheme);
-  try{localStorage.setItem(MAIN_THEME_KEY,newTheme)}catch{}
+function swapTheme(theme:'light'|'dark'):void{
+  const root=document.documentElement;
+  const token=++themeSwapToken;
+  root.classList.add('theme-switching');
+  applyMainTheme(theme);
+  /* Single layout flush — poore document ka, per-element nahi */
+  void root.offsetHeight;
+  const release=():void=>{
+    if(token!==themeSwapToken)return;
+    root.classList.remove('theme-switching');
+  };
   requestAnimationFrame(()=>{
-    const themedEls=document.querySelectorAll(
-      '.chat-screen,.main-area,.sidebar,.input-container,.message-bubble,'+
-      '.message-row.user .message-bubble,.message-row.ai .message-bubble,'+
-      '.chat-input,.input-actions,.msg-action-btn,.thinking-dot,.thinking-text,'+
-      '.chat-end-marker .end-line,.scroll-to-bottom-btn,.mm-line,.mm-menu,'+
-      '.mm-item,.timeline-system,.timeline-dash,.history-item,.history-dot,'+
-      '.history-title,.single-title-text,.hdr-toast,.chat-scrollbar-thumb,'+
-      '.scroll-arrow-up,.scroll-arrow-down,.sb-logo-text,.sb-action-btn,'+
-      '.sb-btn-text,.sb-divider,.sb-profile-box,.sb-avatar,.sb-name,'+
-      '.sb-status,.chat-item,.chat-item-title,.welcome-line,.typewriter-cursor,'+
-      '.message-bubble pre,.message-bubble code,.message-bubble blockquote,'+
-      '.message-bubble h1,.message-bubble h2,.message-bubble h3,'+
-      '.message-bubble p,.message-bubble strong,.message-bubble em'
-    );
-    themedEls.forEach(el=>{window.getComputedStyle(el).backgroundColor});
-    requestAnimationFrame(()=>{
-      document.documentElement.style.removeProperty('--theme-transition');
-    });
+    void root.offsetHeight;
+    requestAnimationFrame(release);
+  });
+  /* Background tab / throttled rAF fallback */
+  setTimeout(release,140);
+}
+
+function initMainTheme():void{
+  const stored=getStoredMainTheme();
+  const theme=stored||getSystemTheme();
+  /* First paint bhi freeze ke andar → initial flash nahi */
+  document.documentElement.classList.add('theme-switching');
+  applyMainTheme(theme);
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    document.documentElement.classList.remove('theme-switching');
+  }));
+  window.matchMedia('(prefers-color-scheme:dark)').addEventListener('change',e=>{
+    if(!getStoredMainTheme())swapTheme(e.matches?'dark':'light');
   });
 }
 
+/** ✅ EXPORTED for three-line menu toggle */
+export function toggleMainTheme():void{
+  const isDark=document.body.classList.contains('main-dark');
+  const newTheme=isDark?'light':'dark';
+  swapTheme(newTheme);
+  try{localStorage.setItem(MAIN_THEME_KEY,newTheme)}catch{}
+}
+
 export function initializeWelcomeUI():void{
-  console.log('✨ Welcome UI (V1 + Forced Single-Frame Theme)');
+  console.log('✨ Welcome UI (V2 · atomic theme swap · shadow-free hero)');
   initMainTheme();
-  // ✅ REMOVED injectThemeToggle() — theme toggle now ONLY inside three-line menu
   injectJelly();injectHero();watchPanel();
   PerformanceMonitor.getQualityManager().onChange((q:string)=>console.log(`✨ Quality: ${q}`));
   PerformanceMonitor.getCleanupManager().onCleanup(()=>{});
