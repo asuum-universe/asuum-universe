@@ -1,9 +1,8 @@
-/** chat-ui.ts — V1 + REGENERATE DELETE-BELOW + INPUT-ANCHORED SCROLL BUTTON */
+/** chat-ui.ts — STREAMING + REGENERATE DELETE-BELOW + INPUT-ANCHORED SCROLL */
 import { eventBus } from '../../../event-bus';
-import { routeChatRequest, ChatMessage } from '../../../core/ai-router';
+import { routeChatRequestStream, ChatMessage } from '../../../core/ai-router';
 import { appendToCurrent, appendToSession, getCurrentSession, onSessionChange, updateMessageText, createSession, startNewChat, renameSession, deleteSession, deleteMessagesFromIndex, getMessagesUpTo, ChatSession } from '../services/chat-store';
 import { getActiveTab, assignSessionToTab, createTab, setTabTitleAuto, hasUserRenamed } from '../../header/services/header-tabs-store';
-import { LoadingManager } from '../../../core/loading';
 import { toggleMainTheme } from '../../welcome-screen/welcome-ts/welcome-ui';
 
 const MOBILE_BP = 768;
@@ -24,10 +23,13 @@ const ICON_SHARE=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const ICON_CODE_COPY=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
 const ICON_UP=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`;
 const ICON_DOWN=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+const ICON_STOP=`<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`;
 const ICON_MOON_MENU=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
 const ICON_SUN_MENU=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>`;
 
 interface PendingEdit{row:HTMLElement;bubble:HTMLElement;idx:number}
+interface NewMessagePayload{text?:string;sender?:string;provider?:string;model?:string}
+
 let pendingEdit:PendingEdit|null=null,isRegenerating=false,currentRenderedSessionId:string|null=null,userHasScrolledUp=false,newMessagesCount=0;
 let scrollbarEl:HTMLElement|null=null,scrollbarThumb:HTMLElement|null=null,scrollbarTrack:HTMLElement|null=null,scrollbarHideTimeout:ReturnType<typeof setTimeout>|null=null;
 let isDraggingScrollbar=false,dragStartY=0,dragStartScroll=0,rafId:number|null=null;
@@ -46,6 +48,17 @@ let scrollBtnEl:HTMLElement|null=null;
 let scrollBtnRaf:number|null=null;
 let inputResizeObs:ResizeObserver|null=null;
 let inputAttrObs:MutationObserver|null=null;
+let chatMutationObs:MutationObserver|null=null;
+let scrollMutationObs:MutationObserver|null=null;
+
+/* ⚡ STREAMING STATE */
+let streamAbort:AbortController|null=null;
+let streamRow:HTMLElement|null=null;
+let streamBubble:HTMLElement|null=null;
+let streamStopBtn:HTMLElement|null=null;
+let streamText='';
+let streamScrollRaf:number|null=null;
+let isStreaming=false;
 
 const HIST_STRIDE=24;
 
@@ -62,38 +75,247 @@ function startBubbleShimmer():void{
 }
 function stopBubbleShimmer():void{if(lastUserBubbleEl){lastUserBubbleEl.classList.remove('bubble-shimmer');lastUserBubbleEl=null;}}
 
+/* ==========================================================================
+   ⚡ STREAMING ENGINE
+   ========================================================================== */
+function beginStreamRow():void{
+  removeThinkingRow();
+  const l=document.getElementById('chatMessages');
+  if(!l)return;
+  const row=document.createElement('div');
+  row.className='message-row ai streaming';
+  const group=document.createElement('div');
+  group.className='message-group';
+  const bubble=document.createElement('div');
+  bubble.className='message-bubble stream-plain';
+  bubble.textContent='';
+  group.appendChild(bubble);
+
+  const stop=document.createElement('button');
+  stop.className='stream-stop-btn';
+  stop.type='button';
+  stop.title='Stop generating (Esc)';
+  stop.innerHTML=`${ICON_STOP}<span>Stop</span>`;
+  stop.addEventListener('click',()=>{streamAbort?.abort();});
+  group.appendChild(stop);
+
+  row.appendChild(group);
+  const spacer=document.getElementById('chatEndSpacer');
+  if(spacer&&spacer.parentNode===l)l.insertBefore(row,spacer);else l.appendChild(row);
+
+  streamRow=row;streamBubble=bubble;streamStopBtn=stop;streamText='';
+}
+
+function pushStreamToken(full:string):void{
+  if(!streamBubble)return;
+  streamText=full;
+  streamBubble.textContent=full;
+  scheduleStreamScroll();
+}
+
+function scheduleStreamScroll():void{
+  if(streamScrollRaf!==null)return;
+  streamScrollRaf=requestAnimationFrame(()=>{
+    streamScrollRaf=null;
+    const l=document.getElementById('chatMessages');
+    if(!l)return;
+    if(userHasScrolledUp){newMessagesCount=1;updateScrollToBottomButton();return;}
+    l.scrollTop=l.scrollHeight;
+    scheduleScrollBtn();
+  });
+}
+
+function cleanupStreamRow():void{
+  if(streamRow)streamRow.remove();
+  streamRow=null;streamBubble=null;streamStopBtn=null;streamText='';
+}
+
+/** Stream khatam → plain text ko markdown mein badlo + actions wire karo */
+function finalizeStreamRow(text:string,idx:number):void{
+  if(!streamRow||!streamBubble){
+    appendMessageNoScroll(text,'ai',idx);
+    addPermanentDivider();ensureBottomSpacer();
+    return;
+  }
+  const row=streamRow,bubble=streamBubble;
+  row.classList.remove('streaming');
+  row.dataset.idx=String(idx);
+  bubble.classList.remove('stream-plain');
+  bubble.innerHTML=renderMarkdown(text);
+  if(streamStopBtn){streamStopBtn.remove();streamStopBtn=null;}
+
+  const group=row.querySelector('.message-group')as HTMLElement|null;
+  if(group){
+    const actions=document.createElement('div');
+    actions.className='message-actions ai-actions';
+    actions.innerHTML=`<button class="msg-action-btn copy-btn" title="Copy"><span class="icon-copy">${ICON_COPY}</span><span class="icon-check">${ICON_CHECK}</span></button><button class="msg-action-btn save-btn" title="Save">${ICON_SAVE}</button><button class="msg-action-btn like-btn" title="Good">${ICON_LIKE}</button><button class="msg-action-btn dislike-btn" title="Bad">${ICON_DISLIKE}</button><button class="msg-action-btn regen-btn" title="Regenerate">${ICON_REGEN}</button><button class="msg-action-btn share-btn" title="Share">${ICON_SHARE}</button>`;
+    group.appendChild(actions);
+    wireActions(actions,bubble,text,'ai',row);
+    addCodeCopyButtons(bubble);
+  }
+  streamRow=null;streamBubble=null;streamText='';
+  addPermanentDivider();ensureBottomSpacer();
+}
+
+/**
+ * Shared streaming runner — generateAiReply aur Regenerate dono use karte hain.
+ * Session switch mid-stream → DOM touch nahi, chupchaap purane session mein save.
+ */
+async function runStream(msgs:ChatMessage[],targetSessionId:string):Promise<void>{
+  const stillHere=():boolean=>getCurrentSession()?.id===targetSessionId;
+
+  streamAbort=new AbortController();
+  isStreaming=true;
+  let started=false;
+
+  document.dispatchEvent(new CustomEvent('asuum:ai-thinking-start'));
+  if(!thinkingRow)appendThinkingRow();
+  scrollToBottomSmart();
+  scheduleScrollBtn();
+
+  try{
+    const result=await routeChatRequestStream(
+      msgs,
+      (_piece,full)=>{
+        if(!stillHere())return;
+        if(!started){
+          started=true;
+          beginStreamRow();
+          document.dispatchEvent(new CustomEvent('asuum:ai-thinking-stop'));
+        }
+        pushStreamToken(full);
+      },
+      undefined,
+      undefined,
+      streamAbort.signal
+    );
+
+    removeThinkingRow();
+    document.dispatchEvent(new CustomEvent('asuum:ai-thinking-stop'));
+
+    const text=result?.text??streamText;
+    if(!text){cleanupStreamRow();return;}
+
+    if(stillHere()){
+      const idx=getCurrentSession()?.messages.length??0;
+      appendToCurrent(text,'ai');
+      finalizeStreamRow(text,idx);
+      if(userHasScrolledUp){newMessagesCount+=1;updateScrollToBottomButton();}
+      else smartAutoScroll();
+    }else{
+      cleanupStreamRow();
+      appendToSession(targetSessionId,text,'ai');
+    }
+  }catch(error:unknown){
+    removeThinkingRow();
+    document.dispatchEvent(new CustomEvent('asuum:ai-thinking-stop'));
+
+    const aborted=streamAbort?.signal.aborted===true;
+    const partial=streamText;
+
+    /* User ne Stop dabaya ya error aaya, lekin text aa chuka hai → usse rakho */
+    if(partial&&stillHere()){
+      const idx=getCurrentSession()?.messages.length??0;
+      const finalText=aborted?partial:`${partial}\n\n⚠️ Stream interrupted.`;
+      appendToCurrent(finalText,'ai');
+      finalizeStreamRow(finalText,idx);
+      smartAutoScroll();
+      return;
+    }
+
+    cleanupStreamRow();
+
+    const errMsg=error instanceof Error?error.message:'Unknown error';
+    let em:string;
+    if(aborted)em='⏹️ Generation stopped.';
+    else if(errMsg.startsWith('NO_KEY:'))em=`⚠️ No API key for ${errMsg.replace('NO_KEY:','')}. Add it in Model Hub.`;
+    else if(errMsg==='LOCAL_MODEL_NOT_READY')em='⚠️ Local model not loaded yet. Select a cloud provider or wait for the model.';
+    else if(errMsg.includes('All providers failed'))em='⚠️ All AI providers failed. Check your API keys in Model Hub.';
+    else if(errMsg.includes('No base URL'))em='⚠️ No base URL configured. Reconnect in Model Hub.';
+    else em=`⚠️ ${errMsg}`;
+
+    if(stillHere()){
+      const idx=getCurrentSession()?.messages.length??0;
+      appendToCurrent(em,'ai');
+      appendMessageNoScroll(em,'ai',idx);
+      addPermanentDivider();ensureBottomSpacer();smartAutoScroll();
+    }else{
+      appendToSession(targetSessionId,em,'ai');
+    }
+  }finally{
+    isStreaming=false;
+    streamAbort=null;
+    if(streamStopBtn){streamStopBtn.remove();streamStopBtn=null;}
+    streamRow?.classList.remove('streaming');
+  }
+}
+
+export function stopStreaming():void{streamAbort?.abort();}
+export function isGenerating():boolean{return isStreaming||isRegenerating;}
+
 export function initializeChatUI():void{
-  console.log('💬 Chat UI (Secure Router + Input-Anchored Scroll Button)');
-  eventBus.on('NEW_MESSAGE',async(payload:any)=>{
+  console.log('💬 Chat UI (Streaming + Input-Anchored Scroll Button)');
+  eventBus.on('NEW_MESSAGE',async(payload:NewMessagePayload)=>{
     const text=payload?.text??'';if(!text)return;
+    if(isStreaming)return;
     const panel=document.getElementById('mainPanel'),isOnWelcome=panel&&!panel.classList.contains('chat-active');
     const currentSession=getCurrentSession(),isEmptySession=!currentSession||currentSession.messages.length===0;
-    let session=currentSession;const preview=text.length>30?`${text.slice(0,30)}…`:text;
+    const preview=text.length>30?`${text.slice(0,30)}…`:text;
     if(isOnWelcome||isEmptySession){
-      session=createSession();const activeTab=getActiveTab();
-      if(activeTab&&activeTab.sessionId===null){assignSessionToTab(activeTab.id,session.id);if(!hasUserRenamed(activeTab.id))setTabTitleAuto(activeTab.id,preview)}
-      else createTab(session.id,preview);
+      const fresh=createSession();const activeTab=getActiveTab();
+      if(activeTab&&activeTab.sessionId===null){assignSessionToTab(activeTab.id,fresh.id);if(!hasUserRenamed(activeTab.id))setTabTitleAuto(activeTab.id,preview)}
+      else createTab(fresh.id,preview);
     }
     showChatScreen();
     appendMessageNoScroll(text,'user');
     appendToCurrent(text,'user');
-    appendThinkingRow();
     scrollToBottomSmart();
     scheduleScrollBtn();
     await generateAiReply();
   });
-  onSessionChange(()=>{cancelEdit();stopBubbleShimmer();const session=getCurrentSession(),newSessionId=session?.id??null;if(newSessionId!==currentRenderedSessionId){currentRenderedSessionId=newSessionId;userHasScrolledUp=false;newMessagesCount=0;updateScrollToBottomButton();renderCurrentSession()}});
+  onSessionChange(()=>{
+    cancelEdit();stopBubbleShimmer();
+    const session=getCurrentSession(),newSessionId=session?.id??null;
+    if(newSessionId!==currentRenderedSessionId){
+      if(isStreaming){streamAbort?.abort();cleanupStreamRow();removeThinkingRow();}
+      currentRenderedSessionId=newSessionId;userHasScrolledUp=false;newMessagesCount=0;
+      updateScrollToBottomButton();renderCurrentSession();
+    }
+  });
   document.addEventListener('asuum:confirm-edit',confirmEdit);
   const input=document.querySelector('.chat-input')as HTMLTextAreaElement|null;
-  if(input)input.addEventListener('keydown',(e:KeyboardEvent)=>{if(e.key==='Escape'&&pendingEdit){e.preventDefault();cancelEdit()}});
+  if(input)input.addEventListener('keydown',(e:KeyboardEvent)=>{
+    if(e.key==='Escape'&&pendingEdit){e.preventDefault();cancelEdit();return;}
+    if(e.key==='Escape'&&isStreaming){e.preventDefault();stopStreaming();}
+  });
+  document.addEventListener('keydown',(e:KeyboardEvent)=>{
+    if(e.key==='Escape'&&isStreaming&&!pendingEdit){stopStreaming();}
+  });
   wireMainMenu();wireScrollDetection();wireScrollToBottomButton();initializeCustomScrollbar();initializeTimelineSystem();
+}
+
+/** Cleanup — observers + timers release (HMR / teardown ke liye) */
+export function destroyChatUI():void{
+  streamAbort?.abort();
+  inputResizeObs?.disconnect();inputResizeObs=null;
+  inputAttrObs?.disconnect();inputAttrObs=null;
+  chatMutationObs?.disconnect();chatMutationObs=null;
+  scrollMutationObs?.disconnect();scrollMutationObs=null;
+  stopHistAutoScroll();
+  if(scrollbarHideTimeout){clearTimeout(scrollbarHideTimeout);scrollbarHideTimeout=null;}
+  if(rafId!==null){cancelAnimationFrame(rafId);rafId=null;}
+  if(histSyncRaf!==null){cancelAnimationFrame(histSyncRaf);histSyncRaf=null;}
+  if(scrollBtnRaf!==null){cancelAnimationFrame(scrollBtnRaf);scrollBtnRaf=null;}
+  if(streamScrollRaf!==null){cancelAnimationFrame(streamScrollRaf);streamScrollRaf=null;}
+  if(menuRepositionRaf!==null){cancelAnimationFrame(menuRepositionRaf);menuRepositionRaf=null;}
+  cleanupStreamRow();removeThinkingRow();
+  isStreaming=false;isRegenerating=false;
 }
 
 function scrollToBottomSmart():void{const l=document.getElementById('chatMessages');if(!l||userHasScrolledUp)return;requestAnimationFrame(()=>{l.scrollTo({top:l.scrollHeight,behavior:'smooth'})})}
 
 /* ==========================================================================
    ✅ SCROLL-TO-BOTTOM BUTTON — input ke RIGHT edge, uske just ABOVE
-   Input resize / move / open-close / keyboard → button smoothly follow karta hai
    ========================================================================== */
 function positionScrollBtn():void{
   const btn=scrollBtnEl;if(!btn)return;
@@ -166,7 +388,11 @@ function initializeTimelineSystem():void{
 
   rebuildAll();
   const ml=document.getElementById('chatMessages');
-  if(ml){new MutationObserver(()=>rebuildAll()).observe(ml,{childList:true,subtree:true});ml.addEventListener('scroll',updateActiveStates.bind(null,false),{passive:true})}
+  if(ml){
+    chatMutationObs=new MutationObserver(()=>rebuildAll());
+    chatMutationObs.observe(ml,{childList:true,subtree:true});
+    ml.addEventListener('scroll',updateActiveStates.bind(null,false),{passive:true});
+  }
   window.addEventListener('resize',()=>{if(!isMobileVP())rebuildAll();});
 }
 
@@ -286,7 +512,8 @@ function initializeCustomScrollbar():void{
   document.addEventListener('mouseup',stopScrollbarDrag);
   ml.addEventListener('mouseenter',showScrollbar);
   setTimeout(()=>{updateScrollbarThumbSize();syncThumbPosition()},60);
-  new MutationObserver(()=>{updateScrollbarThumbSize();syncThumbPosition()}).observe(ml,{childList:true,subtree:true});
+  scrollMutationObs=new MutationObserver(()=>{updateScrollbarThumbSize();syncThumbPosition()});
+  scrollMutationObs.observe(ml,{childList:true,subtree:true});
 }
 function showScrollbar():void{if(isMobileVP()||!scrollbarEl)return;scrollbarEl.classList.add('visible');if(scrollbarHideTimeout)clearTimeout(scrollbarHideTimeout);scrollbarHideTimeout=setTimeout(()=>{if(!isDraggingScrollbar&&scrollbarEl)scrollbarEl.classList.remove('visible')},700)}
 function handleScrollUpdate():void{showScrollbar();if(rafId===null){rafId=requestAnimationFrame(()=>{rafId=null;if(!isMobileVP()){syncThumbPosition();updateActiveStates(false)}})}}
@@ -342,6 +569,7 @@ function updateScrollToBottomButton():void{
   const show=inChat&&userHasScrolledUp;
   if(show)positionScrollBtn();
   b.classList.toggle('visible',show);
+  b.title=newMessagesCount>0?`${newMessagesCount} new reply below`:'Scroll to latest';
 }
 function smoothScrollToBottom():void{const l=document.getElementById('chatMessages');if(!l)return;userHasScrolledUp=false;newMessagesCount=0;updateScrollToBottomButton();requestAnimationFrame(()=>{const rows=l.querySelectorAll('.message-row,.chat-end-marker-wrapper');if(rows.length>0){const last=rows[rows.length-1]as HTMLElement;l.scrollTo({top:last.offsetTop+last.offsetHeight-l.clientHeight+3,behavior:'smooth'})}else l.scrollTo({top:l.scrollHeight,behavior:'smooth'})})}
 
@@ -421,10 +649,10 @@ function wireMainMenu():void{
 }
 
 function refreshMenuState():void{const m=document.getElementById('mmMenu');if(!m)return;const p=document.getElementById('mainPanel'),ic=!!p&&p.classList.contains('chat-active');m.classList.toggle('welcome-mode',!ic);const s=getCurrentSession(),hc=ic&&!!s&&s.messages.length>0;m.querySelectorAll('.mm-item:not(.mm-theme-toggle)').forEach((it)=>{const a=(it as HTMLElement).dataset.action;it.classList.toggle('disabled',(a==='rename'||a==='export'||a==='delete')&&!hc)});getRefreshRulesDot()();const tb=m.querySelector('.mm-theme-toggle')as HTMLElement|null;if(tb)updateThemeToggleIcon(tb)}
-function handleMenuAction(action:string):void{const s=getCurrentSession();switch(action){case'new-chat':startNewChat();currentRenderedSessionId=null;userHasScrolledUp=false;newMessagesCount=0;updateScrollToBottomButton();const inp=document.querySelector('.chat-input')as HTMLTextAreaElement|null;if(inp){inp.value='';inp.dispatchEvent(new Event('input'));inp.focus()}break;case'rename':if(!s)return;const n=prompt('Rename:',s.title);if(n?.trim())renameSession(s.id,n.trim());break;case'export':if(!s||!s.messages.length)return;exportSession(s);break;case'rules':getOpenRulesModal()();break;case'model-hub':document.getElementById('modelHubBtn')?.click();break;case'delete':if(s&&confirm(`Delete "${s.title}"?`)){deleteSession(s.id);currentRenderedSessionId=null;document.dispatchEvent(new CustomEvent('asuum:welcome-mode'));}break}}
+function handleMenuAction(action:string):void{const s=getCurrentSession();switch(action){case'new-chat':if(isStreaming)stopStreaming();startNewChat();currentRenderedSessionId=null;userHasScrolledUp=false;newMessagesCount=0;updateScrollToBottomButton();const inp=document.querySelector('.chat-input')as HTMLTextAreaElement|null;if(inp){inp.value='';inp.dispatchEvent(new Event('input'));inp.focus()}break;case'rename':if(!s)return;const n=prompt('Rename:',s.title);if(n?.trim())renameSession(s.id,n.trim());break;case'export':if(!s||!s.messages.length)return;exportSession(s);break;case'rules':getOpenRulesModal()();break;case'model-hub':document.getElementById('modelHubBtn')?.click();break;case'delete':if(s&&confirm(`Delete "${s.title}"?`)){if(isStreaming)stopStreaming();deleteSession(s.id);currentRenderedSessionId=null;document.dispatchEvent(new CustomEvent('asuum:welcome-mode'));}break}}
 function exportSession(s:ChatSession):void{const lines=['ASUUM EXPORT',`Title: ${s.title}`,`Date: ${new Date().toLocaleString()}`,'---',''];s.messages.forEach(m=>lines.push(`${m.sender==='user'?'You':'Asuum'}: ${m.text}`,''));const blob=new Blob([lines.join('\n')],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`${(s.title||'chat').replace(/[^\w\d-_ ]/g,'').slice(0,40)}.txt`;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url)}
 function showChatScreen():void{const p=document.getElementById('mainPanel');if(p&&!p.classList.contains('chat-active')){p.classList.add('chat-active');const s=getCurrentSession();document.dispatchEvent(new CustomEvent('asuum:chat-mode',{detail:{title:s?.title||'New Chat'}}));setTimeout(()=>{smartAutoScroll();scheduleScrollBtn()},50)}}
-function renderCurrentSession():void{const l=document.getElementById('chatMessages'),p=document.getElementById('mainPanel');if(!l||!p)return;l.innerHTML='';thinkingRow=null;lastUserBubbleEl=null;const s=getCurrentSession();if(!s||!s.messages.length){p.classList.remove('chat-active');currentRenderedSessionId=null;document.dispatchEvent(new CustomEvent('asuum:welcome-mode'));return}p.classList.add('chat-active');currentRenderedSessionId=s.id;s.messages.forEach((m,i)=>{appendMessageNoScroll(m.text,m.sender,i,true);if(m.sender==='ai')addPermanentDivider()});ensureBottomSpacer();scrollToLastMessageProfessional();setTimeout(()=>{rebuildAll();smartAutoScroll();scheduleScrollBtn()},40)}
+function renderCurrentSession():void{const l=document.getElementById('chatMessages'),p=document.getElementById('mainPanel');if(!l||!p)return;l.innerHTML='';thinkingRow=null;lastUserBubbleEl=null;streamRow=null;streamBubble=null;streamStopBtn=null;const s=getCurrentSession();if(!s||!s.messages.length){p.classList.remove('chat-active');currentRenderedSessionId=null;document.dispatchEvent(new CustomEvent('asuum:welcome-mode'));return}p.classList.add('chat-active');currentRenderedSessionId=s.id;s.messages.forEach((m,i)=>{appendMessageNoScroll(m.text,m.sender,i,true);if(m.sender==='ai')addPermanentDivider()});ensureBottomSpacer();scrollToLastMessageProfessional();setTimeout(()=>{rebuildAll();smartAutoScroll();scheduleScrollBtn()},40)}
 function enterEditMode(row:HTMLElement,bubble:HTMLElement,idx:number,text:string):void{const inp=document.querySelector('.chat-input')as HTMLTextAreaElement|null;if(!inp)return;if(pendingEdit)pendingEdit.row.classList.remove('editing');pendingEdit={row,bubble,idx};row.classList.add('editing');inp.value=text;inp.dispatchEvent(new Event('input'));inp.focus()}
 function confirmEdit():void{if(!pendingEdit)return;const inp=document.querySelector('.chat-input')as HTMLTextAreaElement|null,nt=(inp?.value??'').trim();if(nt){pendingEdit.bubble.textContent=nt;updateMessageText(pendingEdit.idx,nt)}cancelEdit()}
 function cancelEdit():void{if(!pendingEdit)return;pendingEdit.row.classList.remove('editing');pendingEdit=null;const inp=document.querySelector('.chat-input')as HTMLTextAreaElement|null;if(inp){inp.value='';inp.dispatchEvent(new Event('input'))}}
@@ -482,7 +710,7 @@ function wireActions(actions:HTMLElement,bubble:HTMLElement,_text:string,sender:
     const saveBtn=actions.querySelector('.save-btn')as HTMLButtonElement|null;if(saveBtn)saveBtn.addEventListener('click',()=>{saveBtn.classList.toggle('active')});
     const rb=actions.querySelector('.regen-btn')as HTMLButtonElement;
     if(rb)rb.addEventListener('click',async()=>{
-      if(isRegenerating)return;
+      if(isRegenerating||isStreaming)return;
       const msgIdx=Number(row.dataset.idx??-1);
       if(msgIdx<0)return;
 
@@ -503,51 +731,11 @@ function wireActions(actions:HTMLElement,bubble:HTMLElement,_text:string,sender:
         const contextMessages=getMessagesUpTo(msgIdx-1);
         const msgs:ChatMessage[]=contextMessages.map(m=>({role:m.sender==='user'?'user'as const:'assistant'as const,content:m.text}));
 
-        appendThinkingRow();
-        scrollToBottomSmart();
-        document.dispatchEvent(new CustomEvent('asuum:ai-thinking-start'));
-
-        const targetSession=getCurrentSession();
-        const targetSessionId=targetSession?.id??null;
+        const targetSessionId=getCurrentSession()?.id??null;
         if(!targetSessionId)return;
 
-        try{
-          const result=await LoadingManager.load('ai-response',async()=>await routeChatRequest(msgs),{strategy:'smart',priority:'high',showUI:false,timeout:60000,retryCount:1});
-          removeThinkingRow();
-          document.dispatchEvent(new CustomEvent('asuum:ai-thinking-stop'));
-
-          const currentSession=getCurrentSession();
-          const currentSessionId=currentSession?.id??null;
-
-          if(result&&result.text){
-            if(currentSessionId===targetSessionId){
-              appendMessageNoScroll(result.text,'ai');
-              appendToCurrent(result.text,'ai');
-              addPermanentDivider();
-              ensureBottomSpacer();
-              smartAutoScroll();
-            }else{
-              appendToSession(targetSessionId,result.text,'ai');
-            }
-          }
-        }catch(error:unknown){
-          removeThinkingRow();
-          document.dispatchEvent(new CustomEvent('asuum:ai-thinking-stop'));
-          const errMsg=error instanceof Error?error.message:'Unknown error';
-          let em:string;
-          if(errMsg.includes('All providers failed'))em='⚠️ All AI providers failed. Check API keys.';
-          else if(errMsg.includes('No base URL'))em='⚠️ No base URL configured. Reconnect in Model Hub.';
-          else em=`⚠️ ${errMsg}`;
-
-          const currentSession=getCurrentSession();
-          if(currentSession?.id===targetSessionId){
-            appendMessageNoScroll(em,'ai');
-            appendToCurrent(em,'ai');
-            addPermanentDivider();
-            ensureBottomSpacer();
-            smartAutoScroll();
-          }
-        }
+        /* ⚡ Regenerate bhi STREAM karta hai */
+        await runStream(msgs,targetSessionId);
       }finally{
         isRegenerating=false;
         rb.classList.remove('spinning');
@@ -556,63 +744,22 @@ function wireActions(actions:HTMLElement,bubble:HTMLElement,_text:string,sender:
   }
 }
 
+/**
+ * ✅ TS NARROWING FIX
+ * Guard seedha `targetSession` object pe lagaya hai — derived variable
+ * (`targetSessionId`) check karne se TS original object ko narrow nahi karta.
+ */
 async function generateAiReply():Promise<void>{
   const targetSession=getCurrentSession();
-  const targetSessionId=targetSession?.id??null;
-  if(!targetSessionId)return;
+  if(!targetSession)return;
 
-  document.dispatchEvent(new CustomEvent('asuum:ai-thinking-start'));
+  const targetSessionId=targetSession.id;
+  const msgs:ChatMessage[]=targetSession.messages.map(m=>({
+    role:m.sender==='user'?'user'as const:'assistant'as const,
+    content:m.text,
+  }));
 
-  if(!thinkingRow)appendThinkingRow();
-  try{
-    const msgs:ChatMessage[]=targetSession?.messages.map(m=>({role:m.sender==='user'?'user'as const:'assistant'as const,content:m.text}))||[];
-    const result=await LoadingManager.load('ai-response',async()=>await routeChatRequest(msgs),{strategy:'smart',priority:'high',showUI:false,timeout:60000,retryCount:1});
-    removeThinkingRow();
-    document.dispatchEvent(new CustomEvent('asuum:ai-thinking-stop'));
-
-    const currentSession=getCurrentSession();
-    const currentSessionId=currentSession?.id??null;
-
-    if(result&&result.text){
-      if(currentSessionId===targetSessionId){
-        appendMessageNoScroll(result.text,'ai');
-        appendToCurrent(result.text,'ai');
-        addPermanentDivider();
-        ensureBottomSpacer();
-        smartAutoScroll();
-      }else{
-        appendToSession(targetSessionId,result.text,'ai');
-      }
-    }
-  }catch(error:unknown){
-    removeThinkingRow();
-    document.dispatchEvent(new CustomEvent('asuum:ai-thinking-stop'));
-
-    let em:string;
-    const errMsg=error instanceof Error?error.message:'Unknown error';
-    if(errMsg.startsWith('NO_KEY:')){
-      const provider=errMsg.replace('NO_KEY:','');
-      em=`⚠️ No API key for ${provider}. Please add it in Settings.`;
-    }else if(errMsg==='LOCAL_MODEL_NOT_READY'){
-      em='⚠️ Local model not loaded yet. Please select a cloud provider or wait for model to load.';
-    }else if(errMsg.includes('All providers failed')){
-      em='⚠️ All AI providers failed. Please check your API keys in Settings.';
-    }else{
-      em=`⚠️ ${errMsg}`;
-    }
-
-    const currentSession=getCurrentSession();
-    const currentSessionId=currentSession?.id??null;
-    if(currentSessionId===targetSessionId){
-      appendMessageNoScroll(em,'ai');
-      appendToCurrent(em,'ai');
-      addPermanentDivider();
-      ensureBottomSpacer();
-      smartAutoScroll();
-    }else{
-      appendToSession(targetSessionId,em,'ai');
-    }
-  }
+  await runStream(msgs,targetSessionId);
 }
 
 export function appendAiMessage(text:string):void{showChatScreen();appendMessageNoScroll(text,'ai');addPermanentDivider();ensureBottomSpacer();smartAutoScroll()}

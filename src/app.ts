@@ -1,7 +1,7 @@
 /**
  * ============================================
  * FILE: app.ts — ULTRA OPTIMIZED ENTRY POINT
- * 3-Phase Priority Loading + Performance Monitor + Zero Overhead
+ * 3-Phase Priority Loading + Performance Monitor + SW Registration
  * ============================================
  * CSS LAYERING RULE:
  *   har feature ka base/desktop layer pehle, mobile override layer baad mein.
@@ -42,7 +42,7 @@ import { PerformanceMonitor } from './core/performance';
 // ===== LOCAL AI (Universe File) =====
 import { registerTestHarness } from './core/local-ai';
 
-// ===== PHASE 1: CRITICAL FEATURES (Load Immediately) =====
+// ===== PHASE 1: CRITICAL FEATURES =====
 import { initializeWelcomeUI } from './features/welcome-screen/welcome-ts/welcome-ui';
 import { runWelcomeInitServices } from './features/welcome-screen/services/welcome-init.service';
 import { initializeWelcomeCollaboration } from './features/welcome-screen/collaboration';
@@ -72,14 +72,52 @@ let modelHubLoaded = false;
 let chatRulesLoaded = false;
 let paletteLoaded = false;
 let hubExitWired = false;
+let swWired = false;
+
+/**
+ * ============================================
+ * ⚡ SERVICE WORKER REGISTRATION
+ * ============================================
+ * Pehle ye MISSING tha — sw.js file thi lekin register
+ * kabhi nahi hoti thi → offline mode dead.
+ * Production-only (dev mein Vite HMR cache se conflict karta hai).
+ * ============================================
+ */
+function registerServiceWorker(): void {
+  if (swWired) return;
+  swWired = true;
+
+  if (!('serviceWorker' in navigator)) return;
+  if (!import.meta.env.PROD) {
+    console.log('ℹ️ SW skipped (dev mode)');
+    return;
+  }
+
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js', { scope: '/' })
+      .then((reg) => {
+        console.log('✅ Service Worker registered — offline shell active');
+
+        /* Naya version milte hi activate karao */
+        reg.addEventListener('updatefound', () => {
+          const nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener('statechange', () => {
+            if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+              nw.postMessage('SKIP_WAITING');
+            }
+          });
+        });
+      })
+      .catch((err: unknown) => {
+        console.warn('SW registration failed:', err);
+      });
+  });
+}
 
 /**
  * ============================================
  * MAIN INITIALIZATION — 3-PHASE PRIORITY LOADING
- * ============================================
- * Phase 1 (0ms):    Critical UI — Welcome + Input + Chat + Performance Monitor
- * Phase 2 (150ms):  Deferred UI — Sidebar + Header
- * Phase 3 (idle):   Heavy Features — Model Hub + Rules + Palette
  * ============================================
  */
 async function initializeApp(): Promise<void> {
@@ -101,8 +139,8 @@ async function initializeApp(): Promise<void> {
   initializeChatUI();
   initializeChatCollaboration();
 
-  /* Local AI test harness — console commands register */
   registerTestHarness();
+  registerServiceWorker();
 
   requestAnimationFrame(() => {
     document.body.classList.add('app-ready');
@@ -119,11 +157,6 @@ async function initializeApp(): Promise<void> {
   loadHeavyFeaturesOnIdle();
 }
 
-/**
- * ============================================
- * PHASE 2: LAZY LOAD SIDEBAR
- * ============================================
- */
 async function loadSidebar(): Promise<void> {
   if (sidebarLoaded) return;
   try {
@@ -136,11 +169,6 @@ async function loadSidebar(): Promise<void> {
   }
 }
 
-/**
- * ============================================
- * PHASE 2: LAZY LOAD HEADER
- * ============================================
- */
 async function loadHeader(): Promise<void> {
   if (headerLoaded) return;
   try {
@@ -163,11 +191,6 @@ async function loadHeader(): Promise<void> {
   }
 }
 
-/**
- * ============================================
- * PHASE 3: LOAD HEAVY FEATURES ON IDLE
- * ============================================
- */
 function loadHeavyFeaturesOnIdle(): void {
   const loadAll = async (): Promise<void> => {
     await loadModelHub();
@@ -184,11 +207,6 @@ function loadHeavyFeaturesOnIdle(): void {
   }
 }
 
-/**
- * ============================================
- * PHASE 3: LAZY LOAD MODEL HUB
- * ============================================
- */
 async function loadModelHub(): Promise<void> {
   if (modelHubLoaded) return;
   try {
@@ -208,11 +226,6 @@ async function loadModelHub(): Promise<void> {
   }
 }
 
-/**
- * ============================================
- * PHASE 3: LAZY LOAD CHAT RULES
- * ============================================
- */
 async function loadChatRules(): Promise<void> {
   if (chatRulesLoaded) return;
   try {
@@ -235,11 +248,6 @@ async function loadChatRules(): Promise<void> {
   }
 }
 
-/**
- * ============================================
- * PHASE 3: LAZY LOAD COMMAND PALETTE
- * ============================================
- */
 async function loadCommandPalette(): Promise<void> {
   if (paletteLoaded) return;
   try {
@@ -262,9 +270,6 @@ async function loadCommandPalette(): Promise<void> {
 /**
  * ============================================
  * HUB FULLSCREEN EXIT (only)
- * ============================================
- * ⚠️ expand/collapse ka owner sidebar-ui.ts hai.
- * Ye listener SIRF hub-fullscreen mode exit karta hai.
  * ============================================
  */
 function setupHubFullscreenExit(): void {
