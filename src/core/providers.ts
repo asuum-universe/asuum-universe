@@ -1,7 +1,8 @@
 /**
- * providers.ts — SINGLE SOURCE OF TRUTH FOR ALL PROVIDERS
- * ✅ Shared between ai-router.ts, model-hub-ui.ts, provider-scan.ts
- * ✅ Add new provider HERE ONLY — everything else auto-updates
+ * providers.ts — KNOWN CATALOG + UNIVERSE HELPERS
+ * ✅ 18 known providers = convenience (auto-detect, logo, models)
+ * ✅ Ye GATE nahi hai — koi bhi custom provider chal sakta hai
+ * ✅ Naya provider add karna optional hai, zaroori nahi
  */
 
 export interface ProviderConfig {
@@ -160,7 +161,9 @@ export const PROVIDER_REGISTRY: Record<string, ProviderConfig> = {
   },
 };
 
-/* Longest prefix first → correct matching (sk-proj- beats sk-) */
+/* ══════════════════════════════════════════════════════════
+   KEY PREFIX DETECTION (convenience only — not a gate)
+   ══════════════════════════════════════════════════════════ */
 const PREFIX_MAP: Array<{ prefix: string; id: string; baseUrl: string; displayName: string }> = [];
 for (const [id, cfg] of Object.entries(PROVIDER_REGISTRY)) {
   for (const prefix of cfg.prefixes) {
@@ -178,12 +181,116 @@ export function detectProviderFromApiKey(key: string): { id: string; baseUrl: st
   return null;
 }
 
-/** Plain `sk-` keys ambiguous hain — user ko choice do */
 export function ambiguousCandidates(key: string): Array<{ id: string; displayName: string }> {
   if (!/^sk-[A-Za-z0-9]/.test(key) || key.startsWith('sk-proj-') || key.startsWith('sk-ant-') || key.startsWith('sk-or-')) return [];
   return ['deepseek', 'openai', 'novita'].map(id => ({ id, displayName: PROVIDER_REGISTRY[id].displayName }));
 }
 
+/* ══════════════════════════════════════════════════════════
+   UNIVERSE HELPERS — any provider, zero hardcoding
+   ══════════════════════════════════════════════════════════ */
+
+export interface CustomConfig {
+  baseUrl: string;
+  displayName: string;
+}
+
+export interface ResolvedProvider {
+  id: string;
+  baseUrl: string;
+  displayName: string;
+  isCustom: boolean;
+}
+
+const CUSTOM_PREFIX = 'asuum_custom_';
+
+/** Trailing slash + accidental endpoint paths hatao */
+export function normalizeBaseUrl(raw: string): string {
+  let url = String(raw || '').trim().replace(/\/+$/, '');
+  url = url.replace(/\/(chat\/completions|completions|models|embeddings|messages)\/?$/i, '');
+  return url.replace(/\/+$/, '');
+}
+
+/** Custom config sirf USI id ke liye — koi full-scan nahi (key leak fix) */
+export function getCustomConfig(providerId: string): CustomConfig | null {
+  const candidates = [
+    CUSTOM_PREFIX + providerId,
+    providerId.startsWith('custom_') ? CUSTOM_PREFIX + providerId.slice(7) : '',
+  ].filter(Boolean) as string[];
+
+  for (const key of candidates) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const cfg = JSON.parse(raw) as Partial<CustomConfig>;
+      if (cfg && typeof cfg.baseUrl === 'string' && cfg.baseUrl) {
+        return {
+          baseUrl: normalizeBaseUrl(cfg.baseUrl),
+          displayName: cfg.displayName || providerId.replace(/^custom_/, '').replace(/_/g, ' '),
+        };
+      }
+    } catch { /* ignore corrupt entry */ }
+  }
+  return null;
+}
+
+/**
+ * ⚡ UNIVERSE RESOLVER
+ * Order: known registry → custom config → null
+ * Key-prefix detection YAHAN NAHI hoti (wo sirf 'auto' mode mein use hoti hai)
+ * Isse Groq ki key kabhi kisi custom endpoint pe nahi jayegi.
+ */
+export function resolveProvider(providerId: string): ResolvedProvider | null {
+  const known = PROVIDER_REGISTRY[providerId];
+  if (known) {
+    return {
+      id: providerId,
+      baseUrl: normalizeBaseUrl(known.baseUrl),
+      displayName: known.displayName,
+      isCustom: false,
+    };
+  }
+
+  const custom = getCustomConfig(providerId);
+  if (custom) {
+    return {
+      id: providerId,
+      baseUrl: custom.baseUrl,
+      displayName: custom.displayName,
+      isCustom: true,
+    };
+  }
+
+  return null;
+}
+
+export function isKnownProvider(id: string): boolean {
+  return Object.prototype.hasOwnProperty.call(PROVIDER_REGISTRY, id);
+}
+
+export function displayNameFor(id: string): string {
+  return resolveProvider(id)?.displayName
+    ?? id.replace(/^custom_/, '').replace(/_/g, ' ');
+}
+
+/** Naya custom provider save karne ka single entry point */
+export function saveCustomProvider(name: string, baseUrl: string): string {
+  const id = 'custom_' + name.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 20);
+  const cfg: CustomConfig = { baseUrl: normalizeBaseUrl(baseUrl), displayName: name };
+  try { localStorage.setItem(CUSTOM_PREFIX + id, JSON.stringify(cfg)); } catch { /* quota */ }
+  return id;
+}
+
+export function removeCustomProvider(id: string): void {
+  try {
+    localStorage.removeItem(CUSTOM_PREFIX + id);
+    if (id.startsWith('custom_')) localStorage.removeItem(CUSTOM_PREFIX + id.slice(7));
+  } catch { /* ignore */ }
+}
+
+/* ══════════════════════════════════════════════════════════
+   URL CORRECTIONS — dashboard URLs ko API base mein badlo
+   ══════════════════════════════════════════════════════════ */
 const URL_CORRECTIONS: Record<string, string> = {
   'aistudio.google.com': PROVIDER_REGISTRY.gemini.baseUrl,
   'console.groq.com': PROVIDER_REGISTRY.groq.baseUrl,
@@ -207,8 +314,9 @@ const URL_CORRECTIONS: Record<string, string> = {
 };
 
 export function correctUrl(url: string): string {
+  const normalized = normalizeBaseUrl(url);
   for (const [wrongDomain, correct] of Object.entries(URL_CORRECTIONS)) {
-    if (url.includes(wrongDomain)) return correct;
+    if (normalized.includes(wrongDomain)) return correct;
   }
-  return url;
+  return normalized;
 }
