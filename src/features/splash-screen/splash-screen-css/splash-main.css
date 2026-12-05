@@ -1,0 +1,32 @@
+/* ==========================================================================
+   splash-main.css — EXIT LAYER
+   Core splash (black bg + ocean-wave pillars) index.html mein inline hai.
+   Yahan sirf exit transition hai. Koi loading bar nahi.
+   ========================================================================== */
+
+#asuumSplash{
+  transition:opacity .42s cubic-bezier(.4,0,.2,1),visibility .42s ease;
+  will-change:opacity;
+}
+
+body.splash-done #asuumSplash{
+  opacity:0!important;
+  visibility:hidden!important;
+  pointer-events:none!important;
+}
+
+/* Exit pe mark halka upar drift + soft scale-down */
+body.splash-done .spl-mark{
+  transform:translateY(-7px) scale(.96);
+  transition:transform .42s cubic-bezier(.4,0,.2,1);
+}
+body.splash-done .spl-word{
+  transform:translateY(-5px);
+  transition:transform .42s cubic-bezier(.4,0,.2,1);
+}
+
+@media(prefers-reduced-motion:reduce){
+  #asuumSplash{transition-duration:.01ms!important}
+  body.splash-done .spl-mark,
+  body.splash-done .spl-word{transform:none!important;transition:none!important}
+}

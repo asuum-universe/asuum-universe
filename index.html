@@ -5,28 +5,112 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
     <title>Asuum Universe - AI Workspace</title>
     <link rel="manifest" href="/manifest.json">
-    <meta name="theme-color" content="#0a0a0a">
+    <meta name="theme-color" content="#000000">
+    <link rel="icon" type="image/svg+xml" href="/icon.svg">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
-      .black-splash { position: fixed; inset: 0; z-index: 99999; background: #000; display: flex; align-items: center; justify-content: center; transition: opacity 0.4s ease, visibility 0.4s ease; }
-      .splash-brand { font-family: 'Inter', sans-serif; font-size: 2.5rem; font-weight: 800; color: #fff; letter-spacing: -0.5px; opacity: 0; animation: splashFadeIn 0.6s ease forwards; }
-      @keyframes splashFadeIn { to { opacity: 1; } }
-      #app-root { opacity: 0; transition: opacity 0.4s ease; }
-      body:not(.app-ready) .cr-overlay, body:not(.app-ready) .mh-overlay { visibility: hidden !important; opacity: 0 !important; }
-      body.app-ready .black-splash { opacity: 0; visibility: hidden; pointer-events: none; }
-      body.app-ready #app-root { opacity: 1; }
-      .regen-btn.spinning svg { animation: regenSpin 0.8s linear infinite; }
-      @keyframes regenSpin { to { transform: rotate(360deg); } }
+      /* ==========================================================================
+         ASUUM SPLASH — inline critical CSS (JS bundle se pehle paint)
+         Pure black · 5 EQUAL sky-blue pillars · OCEAN WAVE (top edge undulates)
+         Koi loading bar nahi — sirf pillars ki smooth wave.
+         ========================================================================== */
+      #asuumSplash{
+        position:fixed!important;inset:0!important;z-index:2147483000!important;
+        background:#000!important;
+        display:flex!important;flex-direction:column!important;
+        align-items:center!important;justify-content:center!important;
+        gap:26px!important;
+        opacity:1!important;visibility:visible!important;
+        animation:splSafety 0s linear 9s forwards;
+      }
+      @keyframes splSafety{to{opacity:0;visibility:hidden;pointer-events:none}}
 
-      html body div#app-root { padding: 4px !important; gap: 4px !important; }
-      @media (max-width: 768px) { html body div#app-root { padding: 3px !important; gap: 3px !important; } }
-      @media (max-width: 480px) { html body div#app-root { padding: 2px !important; gap: 2px !important; } }
+      .spl-mark{
+        display:block;width:110px;height:60px;
+        filter:drop-shadow(0 0 18px rgba(56,189,248,.28));
+      }
+
+      /* ⚡ Do phase: (1) bottom se rise  (2) continuous ocean wave
+         Dono transform pe hain — wave baad mein start ho kar control leta hai. */
+      .spl-p{
+        transform-box:fill-box;
+        transform-origin:50% 100%;
+        transform:scaleY(0);
+        animation-name:splRise,splWave;
+        animation-duration:.7s,2.6s;
+        animation-timing-function:cubic-bezier(.22,1,.36,1),cubic-bezier(.37,0,.63,1);
+        animation-iteration-count:1,infinite;
+        animation-fill-mode:forwards,none;
+        will-change:transform;
+      }
+      .spl-p1{animation-delay:.04s,1.10s}
+      .spl-p2{animation-delay:.11s,1.28s}
+      .spl-p3{animation-delay:.18s,1.46s}
+      .spl-p4{animation-delay:.25s,1.64s}
+      .spl-p5{animation-delay:.32s,1.82s}
+
+      @keyframes splRise{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+      /* Sine ease-in-out + loop pe velocity 0 → seamless, pani jaisa */
+      @keyframes splWave{
+        0%{transform:scaleY(1)}
+        50%{transform:scaleY(.42)}
+        100%{transform:scaleY(1)}
+      }
+
+      .spl-word{
+        font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;
+        font-size:1.55rem;font-weight:800;letter-spacing:-.02em;
+        color:#e6f6ff;
+        opacity:0;transform:translateY(8px);
+        animation:splWord .55s cubic-bezier(.22,1,.36,1) .78s forwards;
+      }
+      @keyframes splWord{to{opacity:1;transform:translateY(0)}}
+
+      @media(max-width:480px){
+        .spl-mark{width:94px;height:51px}
+        .spl-word{font-size:1.35rem}
+        #asuumSplash{gap:22px!important}
+      }
+      @media(prefers-reduced-motion:reduce){
+        .spl-p{animation:splRise .01ms linear forwards;transform:scaleY(1)}
+        .spl-word{animation-duration:.01ms;animation-delay:0s;opacity:1;transform:none}
+      }
+
+      #app-root{opacity:0;transition:opacity .4s ease}
+      body.app-ready #app-root{opacity:1}
+      body:not(.app-ready) .cr-overlay,
+      body:not(.app-ready) .mh-overlay{visibility:hidden!important;opacity:0!important}
+
+      .regen-btn.spinning svg{animation:regenSpin .8s linear infinite}
+      @keyframes regenSpin{to{transform:rotate(360deg)}}
+
+      html body div#app-root{padding:4px!important;gap:4px!important}
+      @media(max-width:768px){html body div#app-root{padding:3px!important;gap:3px!important}}
+      @media(max-width:480px){html body div#app-root{padding:2px!important;gap:2px!important}}
     </style>
 </head>
 <body>
-    <div class="black-splash" id="blackSplash"><div class="splash-brand">Asuum</div></div>
+    <div id="asuumSplash" role="status" aria-label="Loading Asuum">
+      <svg class="spl-mark" viewBox="0 0 66 36" aria-hidden="true">
+        <defs>
+          <linearGradient id="asuumSplGrad" x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stop-color="#0284c7"/>
+            <stop offset="52%" stop-color="#0ea5e9"/>
+            <stop offset="100%" stop-color="#7dd3fc"/>
+          </linearGradient>
+        </defs>
+        <g fill="url(#asuumSplGrad)">
+          <rect class="spl-p spl-p1" x="0"  y="0" width="6" height="36" rx="3"/>
+          <rect class="spl-p spl-p2" x="15" y="0" width="6" height="36" rx="3"/>
+          <rect class="spl-p spl-p3" x="30" y="0" width="6" height="36" rx="3"/>
+          <rect class="spl-p spl-p4" x="45" y="0" width="6" height="36" rx="3"/>
+          <rect class="spl-p spl-p5" x="60" y="0" width="6" height="36" rx="3"/>
+        </g>
+      </svg>
+      <div class="spl-word">Asuum</div>
+    </div>
 
     <div id="app-root">
       <aside class="sidebar" id="sidebar">
@@ -115,7 +199,6 @@
         </main>
       </div>
 
-      <!-- CHAT RULES MODAL -->
       <div class="cr-overlay" id="crOverlay">
         <div class="cr-modal">
           <div class="cr-header">
@@ -141,8 +224,6 @@
           </div>
         </div>
       </div>
-
-      <!-- Model Hub overlay ab model-hub-ui.ts build karta hai (single source, no duplicate IDs) -->
     </div>
     <script type="module" src="/src/app.ts"></script>
 </body>

@@ -2,12 +2,13 @@
  * sidebar-ui.ts — SINGLE CONTROLLER (desktop + mobile)
  *
  * Owns: DOM, state, rendering, menus, theme, open/close policy, scrim,
- *       and the collapsed-rail Chats shortcut + flyout.
+ *       the collapsed-rail Chats shortcut + flyout, and the rail brand mark.
  * Delegates: touch drag → sidebar-gestures.ts (destroyable).
  *
  * DESKTOP
  *   Icons position-locked (CSS) — only text slides on toggle.
  *   Rail: INSTANT hover open/close for the Chats flyout.
+ *   Rail toggle slot shows the Asuum mark; hover/focus swaps to the open icon.
  * MOBILE
  *   Drawer. Outside tap / scrim / Escape closes. Swipe with live scrim.
  *
@@ -16,6 +17,7 @@
 import { getAllSessions, onHistoryChange, loadSession, startNewChat, getCurrentSession, renameSession, deleteSession } from '../../chat-screen/services/chat-store';
 import { getAllTabs, closeTab, setActiveWorkspaceFilter, onTabsChange } from '../../header/services/header-tabs-store';
 import { setExplicitNewTabClicked, clearInjectedColor } from '../../welcome-screen/welcome-ts/welcome-ui';
+import { asuumLogoSVG } from '../../../components/AsuumLogo';
 import { initSidebarGestures } from './sidebar-gestures';
 
 /* ───────────────────────── STATE ───────────────────────── */
@@ -33,6 +35,9 @@ let lastToggleAt = 0;
 let scrimHideTimer: ReturnType<typeof setTimeout> | null = null;
 let controller: AbortController | null = null;
 let destroyGestures: (() => void) | null = null;
+
+/* Rail brand mark (collapsed toggle slot) */
+let railMarkEl: HTMLElement | null = null;
 
 /* Rail Chats shortcut */
 let railBtnEl: HTMLButtonElement | null = null;
@@ -178,6 +183,28 @@ function setScrimProgress(progress: number): void {
   el.style.opacity = p.toFixed(3);
 }
 
+/* ───────────────────── RAIL BRAND MARK ─────────────────────
+ * Collapsed desktop rail: toggle slot Asuum mark dikhata hai.
+ * Hover / focus-visible pe CSS mark ko fade-out karke open icon
+ * fade-in karta hai — pointer leave pe wapas mark.
+ * Markup pointer-events:none hai, isliye click/hover/keyboard
+ * sab button ko hi milte hain (koi extra listener nahi).
+ * ─────────────────────────────────────────────────────────── */
+function ensureRailBrandMark(): void {
+  const btn = document.getElementById('sidebarToggle');
+  if (!btn) return;
+
+  const existing = btn.querySelector('.sb-rail-mark');
+  if (existing instanceof HTMLElement) { railMarkEl = existing; return; }
+
+  const mark = document.createElement('span');
+  mark.className = 'sb-rail-mark';
+  mark.setAttribute('aria-hidden', 'true');
+  mark.innerHTML = asuumLogoSVG({ size: 15, variant: 'sky', className: 'asuum-logo asuum-logo-rail' });
+  btn.appendChild(mark);
+  railMarkEl = mark;
+}
+
 /* ───────────────────── OPEN / CLOSE ───────────────────── */
 function syncToggleAria(): void {
   const btn = document.getElementById('sidebarToggle');
@@ -208,6 +235,9 @@ function closeSidebar(): void {
   sb.style.transition = '';
   sb.style.transform = '';
   sb.classList.remove('dragging', 'expanded');
+  /* Pointer abhi button pe ho to hover state turant recompute ho */
+  const btn = document.getElementById('sidebarToggle');
+  if (btn instanceof HTMLElement) btn.blur();
   syncToggleAria();
   hideScrim();
   if (isRailMode()) renderRailChats();
@@ -230,7 +260,7 @@ export function initializeSidebarUI(): void {
   const signal = controller.signal;
 
   sidebarEl = sb;
-  console.log('📋 Sidebar UI (slim box · instant rail hover · narrow expanded)');
+  console.log('📋 Sidebar UI (slim box · instant rail hover · rail brand mark)');
 
   applyTheme(storedTheme() || 'dark');
 
@@ -240,6 +270,7 @@ export function initializeSidebarUI(): void {
   document.querySelector('.sidebar-close-btn')?.remove();
 
   ensureScrim();
+  ensureRailBrandMark();
   ensureRailChats(signal);
   syncToggleAria();
 
@@ -350,12 +381,14 @@ export function initializeSidebarUI(): void {
     else if (isOpen()) showScrim();
     if (isRailMode()) { renderRailChats(); if (railPopOpen) scheduleRailReposition(); }
     else closeRailPop(true);
+    ensureRailBrandMark();
     scheduleReposition();
     scheduleRailReposition();
   }, { signal });
 
   window.addEventListener('orientationchange', () => {
     syncScrim();
+    ensureRailBrandMark();
     scheduleReposition();
     scheduleRailReposition();
   }, { signal });
@@ -373,6 +406,8 @@ export function destroySidebarUI(): void {
   clearLongPress();
   cancelScrimHide();
   clearRailTimers();
+  railMarkEl?.remove();
+  railMarkEl = null;
   railBtnEl?.remove();
   railBtnEl = null;
   railPopEl?.remove();

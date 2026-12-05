@@ -1,16 +1,19 @@
 /**
  * ============================================
  * FILE: app.ts — ULTRA OPTIMIZED ENTRY POINT
- * 3-Phase Priority Loading + Performance Monitor + SW Registration
+ * 3-Phase Priority Loading + Performance Monitor + SW + Splash + Brand
  * ============================================
  * CSS LAYERING RULE:
  *   har feature ka base/desktop layer pehle, mobile override layer baad mein.
- *   Vite import order hi cascade order hai.
+ *   asuum-logo.css SABSE LAST → sidebar brand fit guaranteed.
  * ============================================
  */
 
 // ===== CSS IMPORTS (order = cascade priority) =====
 import './app.css';
+
+/* Splash — exit layer (core splash index.html mein inline hai) */
+import './features/splash-screen/splash-screen-css/splash-main.css';
 
 /* Welcome — base/desktop, then mobile overrides */
 import './features/welcome-screen/welcome-css/welcome-main.css';
@@ -36,11 +39,20 @@ import './features/model-hub/model-hub-css/model-hub-main.css';
 import './features/chat-rules/chat-rules-css/chat-rules-main.css';
 import './features/command-palette/command-palette-css/palette-main.css';
 
+/* ⚡ Brand mark — SABSE LAST (sidebar-main.css ko override karta hai) */
+import './components/asuum-logo.css';
+
 // ===== PERFORMANCE MONITOR =====
 import { PerformanceMonitor } from './core/performance';
 
 // ===== LOCAL AI (Universe File) =====
 import { registerTestHarness } from './core/local-ai';
+
+// ===== SPLASH CONTROLLER =====
+import { dismissSplash, forceRemoveSplash } from './features/splash-screen/splash-screen-ts/splash-ui';
+
+// ===== BRAND MARK =====
+import { mountSidebarLogo } from './components/AsuumLogo';
 
 // ===== PHASE 1: CRITICAL FEATURES =====
 import { initializeWelcomeUI } from './features/welcome-screen/welcome-ts/welcome-ui';
@@ -78,10 +90,6 @@ let swWired = false;
  * ============================================
  * ⚡ SERVICE WORKER REGISTRATION
  * ============================================
- * Pehle ye MISSING tha — sw.js file thi lekin register
- * kabhi nahi hoti thi → offline mode dead.
- * Production-only (dev mein Vite HMR cache se conflict karta hai).
- * ============================================
  */
 function registerServiceWorker(): void {
   if (swWired) return;
@@ -97,8 +105,6 @@ function registerServiceWorker(): void {
     void navigator.serviceWorker.register('/sw.js', { scope: '/' })
       .then((reg) => {
         console.log('✅ Service Worker registered — offline shell active');
-
-        /* Naya version milte hi activate karao */
         reg.addEventListener('updatefound', () => {
           const nw = reg.installing;
           if (!nw) return;
@@ -139,11 +145,13 @@ async function initializeApp(): Promise<void> {
   initializeChatUI();
   initializeChatCollaboration();
 
+  mountSidebarLogo();
   registerTestHarness();
   registerServiceWorker();
 
   requestAnimationFrame(() => {
     document.body.classList.add('app-ready');
+    dismissSplash();
     console.log('✅ App Ready! (Critical UI loaded in <100ms)');
   });
 
@@ -163,6 +171,7 @@ async function loadSidebar(): Promise<void> {
     console.log('    → Loading Sidebar...');
     const { initializeSidebarUI } = await import('./features/sidebar/sidebar-ts/sidebar-ui');
     initializeSidebarUI();
+    mountSidebarLogo();
     sidebarLoaded = true;
   } catch (error) {
     console.error('Failed to load Sidebar:', error);
@@ -294,5 +303,9 @@ function setupHubFullscreenExit(): void {
 
 // ===== START APP =====
 document.addEventListener('DOMContentLoaded', () => {
-  void initializeApp();
+  void initializeApp().catch((err: unknown) => {
+    console.error('App init failed:', err);
+    forceRemoveSplash();
+    document.body.classList.add('app-ready');
+  });
 });

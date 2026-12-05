@@ -1,0 +1,189 @@
+/* ==========================================================================
+   asuum-logo.css — BRAND MARK · EXPANDED FIT + RAIL SLIDE-SWAP
+   --------------------------------------------------------------------------
+   SIZE LOCK
+     Expanded brand mark  = 13px  (desktop) / 12px (mobile)
+     Rail mark            = 13px  (desktop) / 12px (mobile)  → EXACT same
+     viewBox 66×36 tight hai, isliye height = actual pillar height.
+     CSS height/width attributes ko override karta hai — TS me koi change nahi.
+   --------------------------------------------------------------------------
+   RAIL SLIDE-SWAP (desktop collapsed rail)
+     Idle   : Asuum lines centre mein.
+     Hover  : lines LEFT ki taraf slide + fade out,
+              open button RIGHT se slide in + fade in.
+     Leave  : open button right wapas, lines left se wapas centre.
+     Dono layers absolute-centered → zero layout shift, slot ke andar contained.
+   --------------------------------------------------------------------------
+   Ye file CSS imports mein SABSE LAST → sidebar layers ko beat karti hai.
+   ========================================================================== */
+
+/* ── EXPANDED BRAND ROW ── */
+.sb-brand{
+  display:flex!important;
+  align-items:center!important;
+  justify-content:flex-start!important;
+  gap:8px!important;
+  min-width:0!important;
+  overflow:hidden!important;
+  white-space:nowrap!important;
+  line-height:1!important;
+}
+
+.sb-logo-mark{
+  display:inline-flex!important;
+  align-items:center!important;
+  justify-content:center!important;
+  flex:0 0 auto!important;
+  height:13px!important;
+  line-height:0!important;
+  margin:0!important;
+  padding:0!important;
+}
+.sb-logo-mark svg{
+  display:block!important;
+  height:13px!important;
+  width:auto!important;
+  overflow:visible!important;
+}
+
+.sb-logo-text{
+  display:block!important;
+  flex:0 1 auto!important;
+  min-width:0!important;
+  line-height:1!important;
+  white-space:nowrap!important;
+  overflow:hidden!important;
+  text-overflow:ellipsis!important;
+}
+
+.sidebar:not(.expanded) .sb-logo-mark{flex:0 0 auto!important}
+
+/* ── RAIL MARK — base (expanded / mobile: hidden, parked left) ── */
+.sb-toggle-btn .sb-rail-mark{
+  position:absolute;
+  left:50%;
+  top:50%;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  height:13px;
+  margin:0;
+  padding:0;
+  line-height:0;
+  pointer-events:none;
+  transform-origin:center;
+  opacity:0;
+  transform:translate(-50%,-50%) translateX(-14px) scale(.92);
+  transition:opacity .18s ease,transform .26s cubic-bezier(.4,0,.2,1);
+}
+.sb-toggle-btn .sb-rail-mark svg{
+  display:block;
+  width:auto;
+  height:13px;
+  overflow:visible;
+}
+
+/* Icon crossfade base — expanded state ka behaviour untouched */
+.sb-toggle-btn .icon-expand,
+.sb-toggle-btn .icon-collapse{
+  transition:opacity .18s ease,transform .24s cubic-bezier(.22,1,.36,1),color .16s ease;
+}
+
+/* ==========================================================================
+   RAIL SLIDE-SWAP — desktop + real hover device only
+   ========================================================================== */
+@media(min-width:769px) and (hover:hover){
+
+  /* Slot contained rahe — slide button ke andar hi clip ho */
+  .sidebar:not(.expanded):not(.hub-fullscreen) .sb-toggle-btn{
+    overflow:hidden;
+  }
+
+  /* Open icon: dono layers ki tarah absolute-centred, right se aayega */
+  .sidebar:not(.expanded):not(.hub-fullscreen) .sb-toggle-btn .icon-expand{
+    position:absolute;
+    left:50%;
+    top:50%;
+    transform-origin:center;
+    opacity:0;
+    transform:translate(-50%,-50%) translateX(14px) scale(.9);
+    transition:opacity .17s ease,transform .26s cubic-bezier(.4,0,.2,1);
+    will-change:opacity,transform;
+  }
+
+  /* Lines: centre mein, fully visible */
+  .sidebar:not(.expanded):not(.hub-fullscreen) .sb-toggle-btn .sb-rail-mark{
+    opacity:1;
+    transform:translate(-50%,-50%) translateX(0) scale(1);
+    transition:opacity .24s ease .05s,transform .38s cubic-bezier(.22,1,.36,1) .05s;
+    will-change:opacity,transform;
+  }
+
+  /* HOVER / KEYBOARD FOCUS → lines left out, open button right in */
+  .sidebar:not(.expanded):not(.hub-fullscreen) .sb-toggle-btn:hover .sb-rail-mark,
+  .sidebar:not(.expanded):not(.hub-fullscreen) .sb-toggle-btn:focus-visible .sb-rail-mark{
+    opacity:0;
+    transform:translate(-50%,-50%) translateX(-14px) scale(.9);
+    transition:opacity .16s ease,transform .3s cubic-bezier(.4,0,.2,1);
+  }
+  .sidebar:not(.expanded):not(.hub-fullscreen) .sb-toggle-btn:hover .icon-expand,
+  .sidebar:not(.expanded):not(.hub-fullscreen) .sb-toggle-btn:focus-visible .icon-expand{
+    opacity:1;
+    transform:translate(-50%,-50%) translateX(0) scale(1);
+    transition:opacity .2s ease .05s,transform .38s cubic-bezier(.22,1,.36,1) .05s;
+  }
+
+  /* Press feedback — icon button ke saath settle kare */
+  .sidebar:not(.expanded):not(.hub-fullscreen) .sb-toggle-btn:active .icon-expand{
+    transform:translate(-50%,-50%) translateX(0) scale(.94);
+    transition:transform .1s ease;
+  }
+  .sidebar:not(.expanded):not(.hub-fullscreen) .sb-toggle-btn:active .sb-rail-mark{
+    transform:translate(-50%,-50%) translateX(-14px) scale(.86);
+    transition:transform .1s ease;
+  }
+}
+
+/* ── LIGHT SIDEBAR — deeper sky stops for readable contrast ── */
+.asuum-stop-a,.asuum-stop-b,.asuum-stop-c{transition:stop-color .4s cubic-bezier(.4,0,.2,1)}
+body.sidebar-light .sb-logo-mark .asuum-stop-a,
+body.sidebar-light .sb-rail-mark .asuum-stop-a{stop-color:#0369a1}
+body.sidebar-light .sb-logo-mark .asuum-stop-b,
+body.sidebar-light .sb-rail-mark .asuum-stop-b{stop-color:#0284c7}
+body.sidebar-light .sb-logo-mark .asuum-stop-c,
+body.sidebar-light .sb-rail-mark .asuum-stop-c{stop-color:#0ea5e9}
+
+/* ── BREAKPOINTS ── */
+@media(min-width:1440px){
+  .sb-brand{gap:8px!important}
+  .sb-logo-mark,.sb-logo-mark svg{height:13px!important}
+  .sb-toggle-btn .sb-rail-mark,
+  .sb-toggle-btn .sb-rail-mark svg{height:13px}
+}
+
+@media(max-width:768px){
+  .sb-brand{gap:7px!important}
+  .sb-logo-mark,.sb-logo-mark svg{height:12px!important}
+  /* Mobile drawer hamesha expanded — rail mark kabhi nahi */
+  .sb-toggle-btn .sb-rail-mark{display:none!important}
+}
+
+@media(max-width:380px){
+  .sb-brand{gap:6px!important}
+  .sb-logo-mark,.sb-logo-mark svg{height:12px!important}
+}
+
+@media(prefers-reduced-motion:reduce){
+  .sb-logo-mark,.sb-logo-mark svg,
+  .sb-toggle-btn .sb-rail-mark,
+  .sb-toggle-btn .icon-expand,
+  .sb-toggle-btn .icon-collapse,
+  .asuum-stop-a,.asuum-stop-b,.asuum-stop-c{
+    transition-duration:.01ms!important;
+    animation:none!important;
+  }
+  .sidebar:not(.expanded):not(.hub-fullscreen) .sb-toggle-btn .sb-rail-mark,
+  .sidebar:not(.expanded):not(.hub-fullscreen) .sb-toggle-btn .icon-expand{
+    transform:translate(-50%,-50%)!important;
+  }
+}

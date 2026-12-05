@@ -1,13 +1,9 @@
 /**
- * sw.js — Asuum Service Worker v2
- * ✅ No hardcoded build paths (Vite hashes filenames)
- * ✅ Install NEVER fails (no addAll on missing files)
- * ✅ Network-first navigation → users always get fresh app
- * ✅ Cache-first only for /assets/* (immutable hashed files)
- * ✅ ALL cross-origin requests bypassed → API keys never cached
+ * sw.js — Asuum Service Worker v3
+ * Network-first navigation · cache-first hashed assets · cross-origin bypass
  */
 
-const VERSION = 'asuum-v2';
+const VERSION = 'asuum-v3';
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 const KEEP = new Set([SHELL, ASSETS]);
@@ -69,15 +65,10 @@ async function staleWhileRevalidate(request, cacheName) {
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-
-  /* ⚡ Cross-origin = API calls, HuggingFace, CDN → NEVER intercept.
-     Keys aur model bytes cache mein kabhi nahi jayenge. */
   if (url.origin !== self.location.origin) return;
-
   if (url.pathname.startsWith('/api/')) return;
   if (url.searchParams.has('no-sw')) return;
 
@@ -85,11 +76,9 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(networkFirst(req, SHELL));
     return;
   }
-
   if (url.pathname.startsWith('/assets/')) {
     event.respondWith(cacheFirst(req, ASSETS));
     return;
   }
-
   event.respondWith(staleWhileRevalidate(req, SHELL));
 });
