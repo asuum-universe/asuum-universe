@@ -3,15 +3,76 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
-    <title>Asuum Universe - AI Workspace</title>
-    <link rel="manifest" href="/manifest.json">
-    <meta name="theme-color" content="#000000">
 
-    <!-- ⚡ Transparent brand mark — tab strip ke light/dark dono mein clean -->
+    <title>Asuum — Privacy-First AI Workspace | Local + Cloud, Bring Your Own Key</title>
+    <meta name="description" content="Asuum is a privacy-first AI workspace. Run local models directly in your browser or bring your own API key for 65+ cloud providers. No login, no tracking, keys encrypted on your device.">
+    <meta name="keywords" content="Asuum, AI workspace, privacy first AI, local LLM, browser AI, WebLLM, Wllama, BYOK, bring your own key, OpenRouter, Groq, Gemini, offline AI, PWA AI chat">
+    <meta name="author" content="Asuum Universe">
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+    <meta name="googlebot" content="index, follow">
+    <meta name="application-name" content="Asuum">
+    <meta name="apple-mobile-web-app-title" content="Asuum">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="format-detection" content="telephone=no">
+    <meta name="color-scheme" content="dark light">
+    <meta name="theme-color" content="#000000">
+    <link rel="canonical" href="https://asuum-universe.pages.dev/">
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Asuum">
+    <meta property="og:locale" content="en_US">
+    <meta property="og:url" content="https://asuum-universe.pages.dev/">
+    <meta property="og:title" content="Asuum — Privacy-First AI Workspace">
+    <meta property="og:description" content="Run local models in your browser or bring your own key for 65+ cloud providers. No login, no tracking, keys encrypted on your device.">
+    <meta property="og:image" content="https://asuum-universe.pages.dev/icon-solid.svg">
+    <meta property="og:image:type" content="image/svg+xml">
+    <meta property="og:image:width" content="512">
+    <meta property="og:image:height" content="512">
+    <meta property="og:image:alt" content="Asuum — five sky-blue pillars on black">
+
+    <!-- Twitter / X -->
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:url" content="https://asuum-universe.pages.dev/">
+    <meta name="twitter:title" content="Asuum — Privacy-First AI Workspace">
+    <meta name="twitter:description" content="Local models in your browser + 65+ cloud providers with your own key. No login, no tracking.">
+    <meta name="twitter:image" content="https://asuum-universe.pages.dev/icon-solid.svg">
+    <meta name="twitter:image:alt" content="Asuum — five sky-blue pillars on black">
+
+    <!-- Structured data -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "Asuum",
+      "alternateName": "Asuum Universe",
+      "url": "https://asuum-universe.pages.dev/",
+      "description": "Privacy-first AI workspace. Run local models in your browser or bring your own API key for 65+ cloud providers. No login, no tracking, keys encrypted on your device.",
+      "applicationCategory": "ProductivityApplication",
+      "applicationSubCategory": "AI Workspace",
+      "operatingSystem": "Any (web browser)",
+      "browserRequirements": "Requires JavaScript. WebGPU optional for GPU inference.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "featureList": [
+        "Local models run in-browser",
+        "Bring your own API key for 65+ providers",
+        "AES-GCM encrypted key storage on device",
+        "Offline capable PWA",
+        "No account or login required",
+        "No analytics or tracking"
+      ],
+      "image": "https://asuum-universe.pages.dev/icon-solid.svg"
+    }
+    </script>
+
+    <link rel="manifest" href="/manifest.json">
+
+    <!-- Transparent brand mark -->
     <link rel="icon" type="image/svg+xml" href="/icon.svg">
     <link rel="alternate icon" href="/icon.svg">
     <link rel="mask-icon" href="/icon.svg" color="#0ea5e9">
-    <!-- iOS home screen opaque composite karta hai, isliye solid plate -->
     <link rel="apple-touch-icon" href="/icon-solid.svg">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -20,7 +81,6 @@
     <style>
       /* ==========================================================================
          BOOT-CRITICAL RESET + SCROLL LOCK
-         Pehle paint se pehle apply → koi scrollbar, koi layout shift nahi.
          ========================================================================== */
       *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
 
@@ -65,8 +125,7 @@
       }
 
       /* ==========================================================================
-         ASUUM SPLASH — pure black · 5 EQUAL sky-blue pillars
-         Ek entrance rise, phir STATIC. Exit = hard cut.
+         ASUUM SPLASH
          ========================================================================== */
       #asuumSplash{
         position:fixed!important;inset:0!important;z-index:2147483000!important;
@@ -126,9 +185,26 @@
       html body div#app-root{padding:4px!important;gap:4px!important}
       @media(max-width:768px){html body div#app-root{padding:3px!important;gap:3px!important}}
       @media(max-width:480px){html body div#app-root{padding:2px!important;gap:2px!important}}
+
+      .seo-fallback{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
     </style>
 </head>
 <body>
+    <div class="seo-fallback">
+      <h1>Asuum — Privacy-First AI Workspace</h1>
+      <p>Asuum runs open-weight language models directly in your browser and connects to more than 65 cloud AI providers using your own API key. There is no account, no login and no analytics. API keys are encrypted with AES-GCM and stored only on your device. Installed local models work offline.</p>
+      <h2>What you can do</h2>
+      <ul>
+        <li>Install and run local GGUF models in the browser with CPU or GPU inference</li>
+        <li>Paste any API key — it is auto-detected, verified, then encrypted on device</li>
+        <li>Connect a custom OpenAI-compatible endpoint by name and base URL</li>
+        <li>Attach a local Ollama or LM Studio server</li>
+        <li>Stream responses, rename and export chats, set persistent chat rules</li>
+      </ul>
+      <h2>Supported providers</h2>
+      <p>Groq, Google Gemini, OpenRouter, xAI Grok, OpenAI, Anthropic, DeepSeek, Mistral AI, Together AI, Fireworks AI, NVIDIA NIM, Cohere, Perplexity, Cerebras, SambaNova, Hyperbolic, Novita AI, AI21 Labs, plus any custom endpoint.</p>
+    </div>
+
     <div id="asuumSplash" role="status" aria-label="Loading Asuum">
       <svg class="spl-mark" viewBox="0 0 66 36" aria-hidden="true">
         <defs>
@@ -223,7 +299,7 @@
           </button>
 
           <div class="input-container">
-            <textarea class="chat-input" rows="1" placeholder="Ask Asuum..."></textarea>
+            <textarea class="chat-input" rows="1" placeholder="Ask Asuum..." aria-label="Message Asuum"></textarea>
             <div class="input-actions">
               <button class="action-btn plus-btn" title="Add files">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>

@@ -1,11 +1,13 @@
 /**
- * model-hub-ui.ts — Model Hub + Universe Search + Key Scanner v3
- * ✅ Fixed: bindMini/bindRemove defined BEFORE bindActions (TS order fix)
- * ✅ Fixed: scanProvider key null-safety (line 475 fix)
- * ✅ Fixed: Scan modal SVG sizing (no more giant icons)
+ * model-hub-ui.ts — Model Hub + Universe Search + Key Scanner v4
+ * ✅ Pre-save verification: invalid key storage tak pahunchti hi nahi
+ * ✅ Universe intact: CORS/timeout/5xx → key phir bhi save (unverified badge)
+ * ✅ Custom provider config sirf probe pass hone ke baad persist hoti hai
+ * ✅ Connected tab background scan aate hi auto-refresh
  */
 import { saveApiKey, deleteApiKey, getAllSavedProviders } from '../../../core/crypto';
 import { PROVIDER_REGISTRY, detectProviderFromApiKey } from '../../../core/providers';
+import { probeApiKey } from '../../../core/key-validate';
 import { LOCAL_MODELS, connectExternalServer, searchHFModels, getOrAnalyzeDevice, reAnalyzeDevice, type HFSearchResult, type DeviceProfile } from '../../../core/local-ai';
 import { enqueueDownload, getDownloads, getInstalledModels, onDownloadsChange, pauseItem, resumeItem, cancelItem, removeInstalled, clearEverything, initDownloadManager, type DownloadItem } from '../../../core/download-manager';
 import { loadUniverseProviders, getCachedProviders, searchUniverseProviders, providerCacheAge, priceLabel, contextLabel, type UniverseProvider, type ProviderFilter } from '../../../core/provider-search';
@@ -110,6 +112,7 @@ let qOpenT: ReturnType<typeof setTimeout> | null = null, qCloseT: ReturnType<typ
 let qPick: ((t: string) => void) | null = null, qOpenFull: (() => void) | null = null;
 const Q_IN = 0, Q_OUT = 70;
 let scanPid = '', scanQ = '', scanF: ModelFilter = 'all', scanBusy = false;
+let verifying = false;
 
 /* ── QUICK POP ── */
 function ensureQuick(): HTMLElement {
@@ -205,7 +208,7 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
   overlay.onclick = e => { if (e.target === overlay) close(); };
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && overlay.classList.contains('open')) close(); });
   qa<HTMLElement>(modal, '.mh-tab').forEach(t => t.addEventListener('click', async () => { curTab = t.getAttribute('data-tab') || 'keys'; setTab(curTab); await refreshSaved(); render(); }));
-  void refreshSaved().then(() => { render(); console.log('✅ Model Hub Ready (scanner v3)'); });
+  void refreshSaved().then(() => { render(); });
 
   async function refreshSaved(): Promise<void> {
     try { savedIds = await getAllSavedProviders(); } catch { savedIds = []; }
@@ -241,7 +244,7 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
   /* ══ API KEYS TAB ══ */
   function buildKeys(): string {
     const total = Object.keys(PROVIDER_REGISTRY).length;
-    return `<div class="mh-paste-section"><div class="mh-paste-head"><span class="mh-paste-ico">${I_KEY}</span><div class="mh-paste-txt"><h3>Paste any API key</h3><p>Auto-detected for ${total} providers.</p></div></div><div class="mh-paste-row"><div class="mh-input-wrap"><input type="password" id="universalKeyInput" class="mh-universal-input" placeholder="Paste your API key here" autocomplete="off" spellcheck="false" aria-label="API key"><button type="button" id="eyeToggleBtn" class="mh-eye-btn" title="Show key">${I_EYE_OPEN}</button></div><button id="universalConnectBtn" class="mh-btn mh-btn-go" type="button" disabled>${I_LINK_OFF}<span>Connect</span></button></div><div id="universalDetected" class="mh-detected-badge"></div><div class="mh-custom-fields" id="customFieldsRow"><input type="text" id="customName" class="mh-custom-name-input" placeholder="Provider name" autocomplete="off" spellcheck="false"><input type="url" id="customBaseUrl" class="mh-custom-url-input" placeholder="Base URL (https://api.provider.com/v1)" autocomplete="off" spellcheck="false"></div></div>
+    return `<div class="mh-paste-section"><div class="mh-paste-head"><span class="mh-paste-ico">${I_KEY}</span><div class="mh-paste-txt"><h3>Paste any API key</h3><p>Auto-detected for ${total} providers · verified before saving.</p></div></div><div class="mh-paste-row"><div class="mh-input-wrap"><input type="password" id="universalKeyInput" class="mh-universal-input" placeholder="Paste your API key here" autocomplete="off" spellcheck="false" aria-label="API key"><button type="button" id="eyeToggleBtn" class="mh-eye-btn" title="Show key">${I_EYE_OPEN}</button></div><button id="universalConnectBtn" class="mh-btn mh-btn-go" type="button" disabled>${I_LINK_OFF}<span>Connect</span></button></div><div id="universalDetected" class="mh-detected-badge"></div><div class="mh-custom-fields" id="customFieldsRow"><input type="text" id="customName" class="mh-custom-name-input" placeholder="Provider name" autocomplete="off" spellcheck="false"><input type="url" id="customBaseUrl" class="mh-custom-url-input" placeholder="Base URL (https://api.provider.com/v1)" autocomplete="off" spellcheck="false"></div></div>
     <div class="mh-prov-head"><span class="mh-providers-label">${I_GLOBE}<span>Universe Provider Search</span></span><span class="mh-section-line"></span><span class="mh-prov-sync" id="mhProvStat">—</span><button class="mh-prov-refresh" type="button" id="mhProvRefresh" title="Refresh">${I_REFRESH}</button></div>
     <div class="mh-search-section mh-prov-search"><div class="mh-search-wrap"><span class="mh-search-icon">${I_SEARCH}</span><input type="text" id="mhProvSearch" class="mh-search-input" placeholder="Search providers — claude, llama, qwen…" autocomplete="off" spellcheck="false"><span class="mh-search-status" id="mhProvMeta"></span></div><div class="mh-prov-filters" role="group"><button class="mh-prov-chip${uniFilter === 'all' ? ' on' : ''}" type="button" data-prov-filter="all">All</button><button class="mh-prov-chip${uniFilter === 'direct' ? ' on' : ''}" type="button" data-prov-filter="direct">${I_KEY}<span>Direct key</span></button><button class="mh-prov-chip${uniFilter === 'free' ? ' on' : ''}" type="button" data-prov-filter="free">${I_SPARK}<span>Free models</span></button></div><div class="mh-cards-grid mh-prov-grid" id="mhProvGrid"></div></div>`;
   }
@@ -256,8 +259,8 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
     const rep = getCachedScan(pid);
     let row: string;
     if (rep && rep.status === 'ok') row = `<div class="mh-meta-row mh-scan-row">${chip(I_CPU, `${rep.total} models`)}${rep.freeCount ? `<span class="mh-prov-free">${I_SPARK}<span>${rep.freeCount} free</span></span>` : ''}${chip(I_HASH, ctxLabel(rep.maxContext) + ' ctx')}${chip(I_ACTIVITY, rep.latencyMs + 'ms')}<span class="mh-scan-age">${esc(scanAgeLabel(rep))}</span></div>`;
-    else if (rep) { const lbl = rep.status === 'cors' ? 'CORS blocked' : rep.status === 'invalid' ? 'Key rejected' : 'Scan failed'; row = `<div class="mh-meta-row mh-scan-row"><span class="mh-scan-warn">${I_ALERT}<span>${lbl}</span></span><span class="mh-scan-age">${esc(scanAgeLabel(rep))}</span></div>`; }
-    else row = `<div class="mh-meta-row mh-scan-row"><span class="mh-scan-age">Not scanned</span></div>`;
+    else if (rep) { const lbl = rep.status === 'cors' ? 'CORS blocked' : rep.status === 'invalid' ? 'Key rejected' : rep.status === 'nokey' ? 'No key' : 'Scan failed'; row = `<div class="mh-meta-row mh-scan-row"><span class="mh-scan-warn">${I_ALERT}<span>${lbl}</span></span><span class="mh-scan-age">${esc(scanAgeLabel(rep))}</span></div>`; }
+    else row = `<div class="mh-meta-row mh-scan-row"><span class="mh-scan-age">Scanning…</span></div>`;
     return `<div class="mh-card mh-active-card mh-conn-card" data-conn-card="${esc(pid)}"><div class="mh-logo">${icon}</div><div class="mh-info"><p class="mh-name">${esc(displayName(pid))}</p><div class="mh-meta-row">${chip(I_LOCK, 'Encrypted')}${pid.startsWith('custom_') ? chip(I_SERVER, 'Custom') : chip(I_CHECK, 'Auto')}${chip(I_HASH, pid, true)}</div>${row}</div><div class="mh-actions"><button class="mh-btn mh-btn-rm mh-scan-details" type="button" data-scan-details="${esc(pid)}">${I_INFO}<span>Details</span></button><button class="mh-btn mh-btn-rm mh-btn-icon" type="button" data-d="${esc(pid)}" title="Disconnect">${I_TRASH}</button></div></div>`;
   }
 
@@ -319,9 +322,7 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
     });
   }
 
-  /* ══════════════════════════════════════════════════════════
-     ⚡ BIND FUNCTIONS — DEFINED BEFORE bindActions (TS FIX)
-     ══════════════════════════════════════════════════════════ */
+  /* ══ BIND HELPERS ══ */
   function bindMini(root: Element): void {
     qa<HTMLButtonElement>(root, '[data-mini-pause]').forEach(b => {
       if (b.dataset.bound) return; b.dataset.bound = '1';
@@ -344,7 +345,6 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
       b.onclick = () => { void openScanModal(b.getAttribute('data-scan-details') ?? ''); };
     });
   }
-  /* Now safe to call bindMini/bindRemove/bindScanButtons */
   function bindActions(root: Element): void {
     qa<HTMLButtonElement>(root, '.mh-btn-install').forEach(b => b.onclick = () => {
       const id = b.dataset.modelId, url = b.dataset.modelUrl; if (!id || !url) return;
@@ -362,7 +362,7 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
   function ensureScanModal(): HTMLElement {
     let ov = document.getElementById('mhScanOverlay'); if (ov) return ov;
     ov = document.createElement('div'); ov.id = 'mhScanOverlay'; ov.className = 'mh-scan-overlay';
-    ov.innerHTML = `<div class="mh-scan-modal" role="dialog" aria-modal="true"><div class="mh-scan-top"><span class="mh-scan-logo" id="mhScanLogo"></span><div class="mh-scan-ttl"><strong id="mhScanName">Provider</strong><span id="mhScanSub">—</span></div><button class="mh-scan-x" type="button" id="mhScanClose" aria-label="Close">${I_CLOSE}</button></div><div class="mh-scan-stats" id="mhScanStats"></div><div class="mh-scan-tools"><div class="mh-search-wrap mh-scan-search"><span class="mh-search-icon">${I_SEARCH}</span><input type="text" id="mhScanSearch" class="mh-search-input" placeholder="Filter models…" autocomplete="off" spellcheck="false"><span class="mh-search-status" id="mhScanCount"></span></div><div class="mh-prov-filters"><button class="mh-prov-chip on" type="button" data-scan-filter="all">All</button><button class="mh-prov-chip" type="button" data-scan-filter="free">${I_SPARK}<span>Free</span></button><button class="mh-prov-chip" type="button" data-scan-filter="paid">Paid</button></div></div><div class="mh-scan-list" id="mhScanList"></div><div class="mh-scan-foot"><span class="mh-scan-endpoint" id="mhScanEndpoint"></span><button class="mh-btn mh-btn-go" type="button" id="mhScanRescan">${I_REFRESH}<span>Rescan</span></button></div></div>`;
+    ov.innerHTML = `<div class="mh-scan-modal" role="dialog" aria-modal="true"><div class="mh-scan-top"><span class="mh-scan-logo" id="mhScanLogo"></span><div class="mh-scan-ttl"><strong id="mhScanName">Provider</strong><span id="mhScanSub">—</span></div><button class="mh-scan-x" type="button" id="mhScanClose" aria-label="Close">${I_CLOSE}</button></div><div class="mh-scan-stats" id="mhScanStats"></div><div class="mh-scan-tools"><div class="mh-search-wrap mh-scan-search"><span class="mh-search-icon">${I_SEARCH}</span><input type="text" id="mhScanSearch" class="mh-search-input" placeholder="Filter models…" autocomplete="off" spellcheck="false"><span class="mh-scan-status" id="mhScanCount"></span></div><div class="mh-prov-filters"><button class="mh-prov-chip on" type="button" data-scan-filter="all">All</button><button class="mh-prov-chip" type="button" data-scan-filter="free">${I_SPARK}<span>Free</span></button><button class="mh-prov-chip" type="button" data-scan-filter="paid">Paid</button></div></div><div class="mh-scan-list" id="mhScanList"></div><div class="mh-scan-foot"><span class="mh-scan-endpoint" id="mhScanEndpoint"></span><button class="mh-btn mh-btn-go" type="button" id="mhScanRescan">${I_REFRESH}<span>Rescan</span></button></div></div>`;
     document.body.appendChild(ov);
     ov.addEventListener('click', e => { if (e.target === ov) closeScanModal(); });
     q<HTMLButtonElement>(ov, '#mhScanClose')!.onclick = closeScanModal;
@@ -418,20 +418,107 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
     const setLabel = (l: string, i: string): void => { if (btn) btn.innerHTML = `${i}<span>${esc(l)}</span>`; };
     if (eye && inp) eye.onclick = e => { e.preventDefault(); e.stopPropagation(); visible = !visible; inp.type = visible ? 'text' : 'password'; eye.innerHTML = visible ? I_EYE_CLOSED : I_EYE_OPEN; eye.title = visible ? 'Hide' : 'Show'; inp.focus(); };
     if (inp && btn) {
-      const validate = (): void => { if (!custom) return; btn.disabled = !((nameI?.value.trim() ?? '') && /^https?:\/\//i.test(urlI?.value.trim() ?? '') && inp.value.trim().length > 8); };
-      inp.oninput = () => { const key = inp.value.trim(); found = null; custom = false; if (key.length < 8) { btn.disabled = true; hideBadge(); if (row) row.style.display = 'none'; inp.classList.remove('ok'); setLabel('Connect', I_LINK_OFF); return; } const det = detectProviderFromApiKey(key); if (det) { found = det; if (row) row.style.display = 'none'; inp.classList.add('ok'); const already = savedIds.includes(det.id); btn.disabled = already; if (already) { setBadge('warn', I_ALERT, det.displayName + ' already connected'); setLabel('Connected', I_CHECK_CIRCLE); } else { setBadge('ok', I_CHECK_CIRCLE, 'Detected ' + det.displayName); setLabel('Connect', I_LINK_OFF); } } else { custom = true; setBadge('warn', I_HELP, 'Unknown — add name and URL'); if (row) row.style.display = 'flex'; inp.classList.remove('ok'); setLabel('Connect', I_LINK_OFF); validate(); } };
+      const validate = (): void => { if (!custom || verifying) return; btn.disabled = !((nameI?.value.trim() ?? '') && /^https?:\/\//i.test(urlI?.value.trim() ?? '') && inp.value.trim().length > 8); };
+      inp.oninput = () => {
+        if (verifying) return;
+        const key = inp.value.trim(); found = null; custom = false;
+        if (key.length < 8) { btn.disabled = true; hideBadge(); if (row) row.style.display = 'none'; inp.classList.remove('ok'); setLabel('Connect', I_LINK_OFF); return; }
+        const det = detectProviderFromApiKey(key);
+        if (det) {
+          found = det; if (row) row.style.display = 'none'; inp.classList.add('ok');
+          const already = savedIds.includes(det.id); btn.disabled = already;
+          if (already) { setBadge('warn', I_ALERT, det.displayName + ' already connected'); setLabel('Connected', I_CHECK_CIRCLE); }
+          else { setBadge('ok', I_CHECK_CIRCLE, 'Detected ' + det.displayName + ' · will verify on connect'); setLabel('Connect', I_LINK_OFF); }
+        } else {
+          custom = true; setBadge('warn', I_HELP, 'Unknown key — add name and URL, we will probe it');
+          if (row) row.style.display = 'flex'; inp.classList.remove('ok'); setLabel('Connect', I_LINK_OFF); validate();
+        }
+      };
       if (nameI) nameI.oninput = validate; if (urlI) urlI.oninput = validate;
+
       btn.onclick = async () => {
+        if (verifying) return;
         const key = inp.value.trim(); if (!key) return;
-        let pid = found?.id ?? '', name = '';
-        if (custom || !pid) { const n = nameI?.value.trim() ?? '', u = (urlI?.value.trim() ?? '').replace(/\/+$/, ''); if (!n || !/^https?:\/\//i.test(u)) { toast('Enter name and valid URL', 'err'); return; } pid = 'custom_' + n.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 20); name = n; try { localStorage.setItem('asuum_custom_' + pid, JSON.stringify({ baseUrl: u, displayName: n })); } catch { /* ignore */ } } else name = found?.displayName ?? pid;
+
+        let pid = found?.id ?? '', name = '', customBase = '';
+        if (custom || !pid) {
+          const n = nameI?.value.trim() ?? '', u = (urlI?.value.trim() ?? '').replace(/\/+$/, '');
+          if (!n || !/^https?:\/\//i.test(u)) { toast('Enter name and valid URL', 'err'); return; }
+          pid = 'custom_' + n.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 20);
+          name = n; customBase = u;
+        } else name = found?.displayName ?? pid;
+
         if (savedIds.includes(pid)) { toast(name + ' already connected', 'err'); return; }
-        setLabel('Saving…', I_DOWNLOAD); btn.disabled = true;
+
+        /* ⚡ STEP 1 — VERIFY BEFORE SAVE */
+        verifying = true;
+        btn.disabled = true;
+        if (nameI) nameI.disabled = true;
+        if (urlI) urlI.disabled = true;
+        inp.readOnly = true;
+        setLabel('Verifying…', I_ACTIVITY);
+        setBadge('warn', I_ACTIVITY, 'Checking key with ' + name + '…');
+
+        const probe = await probeApiKey({
+          providerId: pid, apiKey: key,
+          baseUrl: customBase || undefined,
+          providerName: name,
+        });
+
+        const unlock = (): void => {
+          verifying = false;
+          inp.readOnly = false;
+          if (nameI) nameI.disabled = false;
+          if (urlI) urlI.disabled = false;
+        };
+
+        /* Definitive rejection — key storage tak pahunchti hi nahi */
+        if (probe.verdict === 'invalid') {
+          unlock();
+          setBadge('warn', I_ALERT, probe.message);
+          setLabel('Connect', I_LINK_OFF);
+          btn.disabled = false;
+          inp.classList.remove('ok');
+          toast(probe.message, 'err');
+          return;
+        }
+
+        /* ⚡ STEP 2 — SAVE (valid aur unverifiable dono save hote hain) */
+        setLabel('Saving…', I_DOWNLOAD);
         try {
-          await saveApiKey(pid, key); await refreshSaved(); toast(name + ' connected', 'ok');
-          void scanProvider(pid, true).then(r => { if (r.status === 'ok') toast(`${name}: ${r.total} models`, 'ok'); });
-          inp.value = ''; inp.classList.remove('ok'); inp.type = 'password'; visible = false; if (eye) { eye.innerHTML = I_EYE_OPEN; eye.title = 'Show'; } hideBadge(); if (row) row.style.display = 'none'; if (nameI) nameI.value = ''; if (urlI) urlI.value = ''; found = null; custom = false; setLabel('Connect', I_LINK_OFF); render();
-        } catch (e) { toast('Failed: ' + (e instanceof Error ? e.message : String(e)), 'err'); setLabel('Connect', I_LINK_OFF); btn.disabled = false; }
+          if (customBase) {
+            try { localStorage.setItem('asuum_custom_' + pid, JSON.stringify({ baseUrl: customBase, displayName: name })); } catch { /* quota */ }
+          }
+          await saveApiKey(pid, key);
+          await refreshSaved();
+
+          if (probe.verdict === 'valid') {
+            const extra = probe.modelCount > 0 ? ` · ${probe.modelCount} models` : '';
+            setBadge('ok', I_CHECK_CIRCLE, probe.message);
+            toast(name + ' connected' + extra, 'ok');
+          } else {
+            setBadge('warn', I_ALERT, probe.message);
+            toast(name + ' saved — ' + probe.message, 'err');
+          }
+
+          /* ⚡ STEP 3 — full inventory scan; Connected tab auto-refresh */
+          void scanProvider(pid, true).then(r => {
+            if (curTab === 'active' && contentRef) { contentRef.innerHTML = buildActive(); bind(contentRef); }
+            if (r.status === 'ok' && probe.verdict !== 'valid') toast(`${name}: ${r.total} models`, 'ok');
+          });
+
+          unlock();
+          inp.value = ''; inp.classList.remove('ok'); inp.type = 'password'; visible = false;
+          if (eye) { eye.innerHTML = I_EYE_OPEN; eye.title = 'Show'; }
+          hideBadge(); if (row) row.style.display = 'none';
+          if (nameI) nameI.value = ''; if (urlI) urlI.value = '';
+          found = null; custom = false; setLabel('Connect', I_LINK_OFF);
+          render();
+        } catch (e) {
+          unlock();
+          toast('Failed: ' + (e instanceof Error ? e.message : String(e)), 'err');
+          setLabel('Connect', I_LINK_OFF); btn.disabled = false;
+        }
       };
     }
     const ps = q<HTMLInputElement>(root, '#mhProvSearch');
@@ -441,8 +528,8 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
     if (si && sr) { const clearOut = (): void => { results = []; sr.innerHTML = ''; if (st) st.textContent = ''; }; if (query) si.value = query; si.oninput = () => { query = si.value.trim(); if (debounce) { clearTimeout(debounce); debounce = null; } if (query.length < 2) { clearOut(); return; } if (st) st.textContent = 'Searching...'; debounce = setTimeout(async () => { const cq = si.value.trim(); if (cq.length < 2) { clearOut(); return; } try { results = await searchHFModels(cq); query = cq; if (st) st.textContent = results.length ? `${results.length} results` : 'No results'; renderResults(sr, results); } catch { if (st) st.textContent = 'Failed'; sr.innerHTML = ''; } }, 400); }; if (query.length >= 2 && results.length) { renderResults(sr, results); if (st) st.textContent = `${results.length} results`; } else clearOut(); }
     const re = q<HTMLButtonElement>(root, '#mhReanalyzeBtn'); if (re) re.onclick = async () => { re.disabled = true; re.innerHTML = '<span class="mh-spinner"></span>'; try { device = await reAnalyzeDevice(); toast(`Re-analyzed: ${device.ramGB}GB · GPU ${device.gpuTier.toUpperCase()} · ${device.maxBrowserModelMB}MB`, 'ok'); render(); } catch (e) { toast('Failed: ' + (e instanceof Error ? e.message : String(e)), 'err'); re.disabled = false; re.innerHTML = I_REFRESH; } };
     bindActions(root);
-    const clr = q<HTMLButtonElement>(root, '#mhClearCacheBtn'); if (clr) clr.onclick = async () => { if (!confirm('Delete ALL downloaded models?')) return; clr.disabled = true; try { toast(`Cleared ${await clearEverything()} entries`, 'ok'); render(); } catch (e) { toast('Failed', 'err'); } finally { clr.disabled = false; } };
-    const eb = q<HTMLButtonElement>(root, '#connectExternalBtn'), ei = q<HTMLInputElement>(root, '#externalServerUrl'); if (eb && ei) eb.onclick = async () => { const url = ei.value.trim(); if (!url) { toast('Enter a URL', 'err'); return; } eb.disabled = true; try { await connectExternalServer(url); toast('Connected!', 'ok'); render(); } catch (e) { toast('Failed', 'err'); eb.disabled = false; } };
+    const clr = q<HTMLButtonElement>(root, '#mhClearCacheBtn'); if (clr) clr.onclick = async () => { if (!confirm('Delete ALL downloaded models?')) return; clr.disabled = true; try { toast(`Cleared ${await clearEverything()} entries`, 'ok'); render(); } catch { toast('Failed', 'err'); } finally { clr.disabled = false; } };
+    const eb = q<HTMLButtonElement>(root, '#connectExternalBtn'), ei = q<HTMLInputElement>(root, '#externalServerUrl'); if (eb && ei) eb.onclick = async () => { const url = ei.value.trim(); if (!url) { toast('Enter a URL', 'err'); return; } eb.disabled = true; try { await connectExternalServer(url); toast('Connected!', 'ok'); render(); } catch { toast('Failed', 'err'); eb.disabled = false; } };
   }
 
   /* ── HF SEARCH RESULTS ── */
