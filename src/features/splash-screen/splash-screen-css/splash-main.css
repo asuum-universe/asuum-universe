@@ -1,32 +1,53 @@
 /* ==========================================================================
-   splash-main.css — EXIT LAYER
-   Core splash (black bg + ocean-wave pillars) index.html mein inline hai.
-   Yahan sirf exit transition hai. Koi loading bar nahi.
+   splash-main.css — HARD CUT EXIT LAYER
+   --------------------------------------------------------------------------
+   Core splash index.html mein inline hai (black bg + static-rise pillars).
+   Yahan sirf exit hai: NO fade, NO drift, NO scale, NO leftover layer.
+   App shell pehle se opaque + painted hota hai, isliye splash remove hote hi
+   sirf welcome screen bachta hai — koi illusion / ghosting nahi.
    ========================================================================== */
 
+/* Live splash par koi transition nahi — warna exit mein blend dikhta */
 #asuumSplash{
-  transition:opacity .42s cubic-bezier(.4,0,.2,1),visibility .42s ease;
-  will-change:opacity;
+  transition:none!important;
 }
 
+/* ⚡ Instant, complete removal */
 body.splash-done #asuumSplash{
+  display:none!important;
   opacity:0!important;
   visibility:hidden!important;
   pointer-events:none!important;
+  animation:none!important;
+  transition:none!important;
 }
 
-/* Exit pe mark halka upar drift + soft scale-down */
-body.splash-done .spl-mark{
-  transform:translateY(-7px) scale(.96);
-  transition:transform .42s cubic-bezier(.4,0,.2,1);
-}
+/* Exit ke waqt koi movement nahi — pillars/text apni jagah static rehte hain */
+body.splash-done .spl-mark,
 body.splash-done .spl-word{
-  transform:translateY(-5px);
-  transition:transform .42s cubic-bezier(.4,0,.2,1);
+  transform:none!important;
+  transition:none!important;
+  animation:none!important;
+  filter:none!important;
 }
+
+/* Compositor layers release — koi residual ghost layer nahi */
+body.splash-done .spl-p{
+  animation:none!important;
+  transition:none!important;
+  will-change:auto!important;
+}
+
+/* App shell instant — crossfade hi illusion ki jad thi */
+#app-root{transition:none!important}
 
 @media(prefers-reduced-motion:reduce){
-  #asuumSplash{transition-duration:.01ms!important}
+  #asuumSplash,
+  body.splash-done #asuumSplash,
   body.splash-done .spl-mark,
-  body.splash-done .spl-word{transform:none!important;transition:none!important}
+  body.splash-done .spl-word,
+  body.splash-done .spl-p{
+    transition:none!important;
+    animation:none!important;
+  }
 }

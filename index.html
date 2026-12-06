@@ -6,15 +6,67 @@
     <title>Asuum Universe - AI Workspace</title>
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#000000">
+
+    <!-- ⚡ Transparent brand mark — tab strip ke light/dark dono mein clean -->
     <link rel="icon" type="image/svg+xml" href="/icon.svg">
+    <link rel="alternate icon" href="/icon.svg">
+    <link rel="mask-icon" href="/icon.svg" color="#0ea5e9">
+    <!-- iOS home screen opaque composite karta hai, isliye solid plate -->
+    <link rel="apple-touch-icon" href="/icon-solid.svg">
+
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
       /* ==========================================================================
-         ASUUM SPLASH — inline critical CSS (JS bundle se pehle paint)
-         Pure black · 5 EQUAL sky-blue pillars · OCEAN WAVE (top edge undulates)
-         Koi loading bar nahi — sirf pillars ki smooth wave.
+         BOOT-CRITICAL RESET + SCROLL LOCK
+         Pehle paint se pehle apply → koi scrollbar, koi layout shift nahi.
+         ========================================================================== */
+      *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+
+      html,body{
+        width:100%;height:100%;
+        overflow:hidden!important;
+        overscroll-behavior:none;
+        background:#0a0a0a;
+      }
+      html{scrollbar-gutter:auto}
+      body{
+        font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+        line-height:1.5;
+        -webkit-font-smoothing:antialiased;
+        -moz-osx-font-smoothing:grayscale;
+      }
+
+      body:not(.app-ready) *{scrollbar-width:none!important;-ms-overflow-style:none!important}
+      body:not(.app-ready) *::-webkit-scrollbar{width:0!important;height:0!important;display:none!important}
+      html::-webkit-scrollbar,body::-webkit-scrollbar{width:0!important;height:0!important;display:none!important}
+      html,body{scrollbar-width:none!important;-ms-overflow-style:none!important}
+
+      #app-root{
+        position:relative;
+        display:flex;flex-direction:row;
+        width:100vw;height:100vh;height:100dvh;
+        padding:4px;gap:4px;
+        overflow:hidden;
+        opacity:0;
+      }
+      .sidebar{flex:0 0 auto;width:42px;min-height:0;overflow:hidden;position:relative}
+      .main-area{flex:1 1 0%;min-width:0;min-height:0;overflow:hidden;position:relative;display:flex;flex-direction:column}
+      .main-panel{flex:1 1 0%;width:100%;height:100%;min-height:0;min-width:0;overflow:hidden;position:relative}
+
+      @media(max-width:768px){
+        html,body{position:fixed;inset:0;width:100%;height:100%;overflow:hidden!important;-webkit-overflow-scrolling:auto}
+        #app-root{padding:3px;gap:3px;height:100%}
+        .sidebar{width:0}
+      }
+      @media(max-width:480px){
+        #app-root{padding:2px;gap:2px}
+      }
+
+      /* ==========================================================================
+         ASUUM SPLASH — pure black · 5 EQUAL sky-blue pillars
+         Ek entrance rise, phir STATIC. Exit = hard cut.
          ========================================================================== */
       #asuumSplash{
         position:fixed!important;inset:0!important;z-index:2147483000!important;
@@ -22,6 +74,7 @@
         display:flex!important;flex-direction:column!important;
         align-items:center!important;justify-content:center!important;
         gap:26px!important;
+        overflow:hidden!important;
         opacity:1!important;visibility:visible!important;
         animation:splSafety 0s linear 9s forwards;
       }
@@ -29,42 +82,27 @@
 
       .spl-mark{
         display:block;width:110px;height:60px;
-        filter:drop-shadow(0 0 18px rgba(56,189,248,.28));
+        filter:drop-shadow(0 0 16px rgba(56,189,248,.26));
       }
-
-      /* ⚡ Do phase: (1) bottom se rise  (2) continuous ocean wave
-         Dono transform pe hain — wave baad mein start ho kar control leta hai. */
       .spl-p{
         transform-box:fill-box;
         transform-origin:50% 100%;
         transform:scaleY(0);
-        animation-name:splRise,splWave;
-        animation-duration:.7s,2.6s;
-        animation-timing-function:cubic-bezier(.22,1,.36,1),cubic-bezier(.37,0,.63,1);
-        animation-iteration-count:1,infinite;
-        animation-fill-mode:forwards,none;
-        will-change:transform;
+        animation:splRise .62s cubic-bezier(.22,1,.36,1) forwards;
       }
-      .spl-p1{animation-delay:.04s,1.10s}
-      .spl-p2{animation-delay:.11s,1.28s}
-      .spl-p3{animation-delay:.18s,1.46s}
-      .spl-p4{animation-delay:.25s,1.64s}
-      .spl-p5{animation-delay:.32s,1.82s}
-
+      .spl-p1{animation-delay:.04s}
+      .spl-p2{animation-delay:.11s}
+      .spl-p3{animation-delay:.18s}
+      .spl-p4{animation-delay:.25s}
+      .spl-p5{animation-delay:.32s}
       @keyframes splRise{from{transform:scaleY(0)}to{transform:scaleY(1)}}
-      /* Sine ease-in-out + loop pe velocity 0 → seamless, pani jaisa */
-      @keyframes splWave{
-        0%{transform:scaleY(1)}
-        50%{transform:scaleY(.42)}
-        100%{transform:scaleY(1)}
-      }
 
       .spl-word{
         font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;
         font-size:1.55rem;font-weight:800;letter-spacing:-.02em;
         color:#e6f6ff;
         opacity:0;transform:translateY(8px);
-        animation:splWord .55s cubic-bezier(.22,1,.36,1) .78s forwards;
+        animation:splWord .5s cubic-bezier(.22,1,.36,1) .72s forwards;
       }
       @keyframes splWord{to{opacity:1;transform:translateY(0)}}
 
@@ -74,11 +112,10 @@
         #asuumSplash{gap:22px!important}
       }
       @media(prefers-reduced-motion:reduce){
-        .spl-p{animation:splRise .01ms linear forwards;transform:scaleY(1)}
+        .spl-p{animation-duration:.01ms;animation-delay:0s;transform:scaleY(1)}
         .spl-word{animation-duration:.01ms;animation-delay:0s;opacity:1;transform:none}
       }
 
-      #app-root{opacity:0;transition:opacity .4s ease}
       body.app-ready #app-root{opacity:1}
       body:not(.app-ready) .cr-overlay,
       body:not(.app-ready) .mh-overlay{visibility:hidden!important;opacity:0!important}
