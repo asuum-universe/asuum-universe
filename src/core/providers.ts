@@ -1,8 +1,10 @@
 /**
- * providers.ts — KNOWN CATALOG + UNIVERSE HELPERS
- * ✅ 18 known providers = convenience (auto-detect, logo, models)
- * ✅ Ye GATE nahi hai — koi bhi custom provider chal sakta hai
- * ✅ Naya provider add karna optional hai, zaroori nahi
+ * providers.ts — KNOWN CATALOG + UNIVERSAL HELPERS
+ * ✅ 18 known providers = convenience catalog (auto-detect + URL)
+ * ✅ matchKnownProviders(): kisi bhi seed ("gemini 2", "gpt-4o") ko
+ *    catalog se fuzzy-match karta hai — koi per-provider hardcode nahi
+ * ✅ deriveBaseCandidates(): generic URL shapes
+ * ✅ Label overrides: kisi bhi provider ko rename
  */
 
 export interface ProviderConfig {
@@ -162,7 +164,7 @@ export const PROVIDER_REGISTRY: Record<string, ProviderConfig> = {
 };
 
 /* ══════════════════════════════════════════════════════════
-   KEY PREFIX DETECTION (convenience only — not a gate)
+   KEY PREFIX DETECTION
    ══════════════════════════════════════════════════════════ */
 const PREFIX_MAP: Array<{ prefix: string; id: string; baseUrl: string; displayName: string }> = [];
 for (const [id, cfg] of Object.entries(PROVIDER_REGISTRY)) {
@@ -173,8 +175,9 @@ for (const [id, cfg] of Object.entries(PROVIDER_REGISTRY)) {
 PREFIX_MAP.sort((a, b) => b.prefix.length - a.prefix.length);
 
 export function detectProviderFromApiKey(key: string): { id: string; baseUrl: string; displayName: string } | null {
+  const k = key.trim();
   for (const entry of PREFIX_MAP) {
-    if (key.startsWith(entry.prefix)) {
+    if (k.startsWith(entry.prefix)) {
       return { id: entry.id, baseUrl: entry.baseUrl, displayName: entry.displayName };
     }
   }
@@ -182,13 +185,91 @@ export function detectProviderFromApiKey(key: string): { id: string; baseUrl: st
 }
 
 export function ambiguousCandidates(key: string): Array<{ id: string; displayName: string }> {
-  if (!/^sk-[A-Za-z0-9]/.test(key) || key.startsWith('sk-proj-') || key.startsWith('sk-ant-') || key.startsWith('sk-or-')) return [];
-  return ['deepseek', 'openai', 'novita'].map(id => ({ id, displayName: PROVIDER_REGISTRY[id].displayName }));
+  const hits = PREFIX_MAP.filter(e => key.trim().startsWith(e.prefix));
+  const seen = new Set<string>();
+  const out: Array<{ id: string; displayName: string }> = [];
+  for (const h of hits) {
+    if (seen.has(h.id)) continue;
+    seen.add(h.id);
+    out.push({ id: h.id, displayName: h.displayName });
+  }
+  return out.length > 1 ? out : [];
 }
 
 /* ══════════════════════════════════════════════════════════
-   UNIVERSE HELPERS — any provider, zero hardcoding
+   SEED NORMALIZATION + FUZZY CATALOG MATCH
+   "gemini 2" / "Gemini-2.0" / "gpt 4o" → catalog entry
+   Koi per-provider hardcode nahi — sirf generic scoring.
    ══════════════════════════════════════════════════════════ */
+
+/** Version numbers, spaces, punctuation hatao → brand token */
+export function normalizeSeed(seed: string): string {
+  return seed
+    .toLowerCase()
+    .replace(/\b(v|ver|version)\s*\d+(\.\d+)*\b/g, ' ')
+    .replace(/\d+(\.\d+)*/g, ' ')
+    .replace(/[^a-z]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, '');
+}
+
+function seedTokens(seed: string): string[] {
+  return seed.toLowerCase().split(/[^a-z]+/).filter(w => w.length >= 2);
+}
+
+export interface SeedMatch {
+  id: string;
+  baseUrl: string;
+  displayName: string;
+  score: number;
+}
+
+/** Catalog mein fuzzy match — best first. */
+export function matchKnownProviders(seed: string): SeedMatch[] {
+  const raw = seed.trim().toLowerCase();
+  if (!raw) return [];
+  const norm = normalizeSeed(raw);
+  const tokens = seedTokens(raw);
+  const out: SeedMatch[] = [];
+
+  for (const [id, cfg] of Object.entries(PROVIDER_REGISTRY)) {
+    const idN = id.toLowerCase();
+    const nameN = cfg.displayName.toLowerCase();
+    const nameTokens = nameN.split(/[^a-z]+/).filter(w => w.length >= 2);
+    let score = 0;
+
+    if (norm && norm === idN) score = Math.max(score, 100);
+    if (norm && nameTokens.includes(norm)) score = Math.max(score, 95);
+    if (norm && norm.length >= 3 && idN.startsWith(norm)) score = Math.max(score, 85);
+    if (norm && norm.length >= 3 && nameN.replace(/\s+/g, '').startsWith(norm)) score = Math.max(score, 82);
+    for (const t of tokens) {
+      if (t === idN) score = Math.max(score, 90);
+      if (nameTokens.includes(t)) score = Math.max(score, 88);
+      if (t.length >= 3 && idN.includes(t)) score = Math.max(score, 70);
+      if (t.length >= 3 && nameN.includes(t)) score = Math.max(score, 68);
+    }
+    if (norm && norm.length >= 4 && (idN.includes(norm) || nameN.replace(/\s+/g, '').includes(norm))) {
+      score = Math.max(score, 60);
+    }
+
+    if (score > 0) out.push({ id, baseUrl: cfg.baseUrl, displayName: cfg.displayName, score });
+  }
+
+  return out.sort((a, b) => b.score - a.score).slice(0, 6);
+}
+
+/** Key-driven identification ke liye saare known endpoints */
+export function allKnownProviders(): SeedMatch[] {
+  return Object.entries(PROVIDER_REGISTRY).map(([id, cfg]) => ({
+    id, baseUrl: cfg.baseUrl, displayName: cfg.displayName, score: 0,
+  }));
+}
+
+/* ══════════════════════════════════════════════════════════
+   LABEL OVERRIDES
+   ══════════════════════════════════════════════════════════ */
+const LABEL_PREFIX = 'asuum_label_';
+const CUSTOM_PREFIX = 'asuum_custom_';
 
 export interface CustomConfig {
   baseUrl: string;
@@ -202,16 +283,97 @@ export interface ResolvedProvider {
   isCustom: boolean;
 }
 
-const CUSTOM_PREFIX = 'asuum_custom_';
+export function getProviderLabel(id: string): string | null {
+  try {
+    const v = localStorage.getItem(LABEL_PREFIX + id);
+    return v && v.trim() ? v.trim() : null;
+  } catch { return null; }
+}
 
-/** Trailing slash + accidental endpoint paths hatao */
+export function setProviderLabel(id: string, name: string): void {
+  const clean = name.trim().slice(0, 48);
+  try {
+    if (clean) localStorage.setItem(LABEL_PREFIX + id, clean);
+    else localStorage.removeItem(LABEL_PREFIX + id);
+  } catch { /* quota */ }
+  try {
+    const raw = localStorage.getItem(CUSTOM_PREFIX + id);
+    if (raw) {
+      const cfg = JSON.parse(raw) as CustomConfig;
+      cfg.displayName = clean || cfg.displayName;
+      localStorage.setItem(CUSTOM_PREFIX + id, JSON.stringify(cfg));
+    }
+  } catch { /* ignore */ }
+}
+
+export function clearProviderLabel(id: string): void {
+  try { localStorage.removeItem(LABEL_PREFIX + id); } catch { /* ignore */ }
+}
+
+export function autoNameFromKey(key: string): string {
+  const det = detectProviderFromApiKey(key.trim());
+  if (det) return det.displayName;
+  const m = /^([A-Za-z][A-Za-z0-9]{1,15})[-_]/.exec(key.trim());
+  if (m) {
+    const t = m[1];
+    return t.charAt(0).toUpperCase() + t.slice(1).toLowerCase() + ' API';
+  }
+  return 'Custom Provider';
+}
+
+/* ══════════════════════════════════════════════════════════
+   UNIVERSAL ENDPOINT DERIVATION (generic shapes only)
+   ══════════════════════════════════════════════════════════ */
+const GENERIC_TLDS = ['com', 'ai', 'io', 'dev', 'net', 'org', 'co', 'xyz'] as const;
+const GENERIC_PATHS = ['/v1', '/openai/v1', ''] as const;
+
+function hostFromSeed(seed: string): string | null {
+  const s = seed.trim().toLowerCase();
+  if (!s) return null;
+  try {
+    const u = new URL(s.includes('://') ? s : 'https://' + s);
+    const h = u.hostname;
+    if (!h || !h.includes('.')) return null;
+    return h;
+  } catch { return null; }
+}
+
+export function deriveBaseCandidates(seed: string): string[] {
+  const out: string[] = [];
+  const push = (u: string): void => { const c = u.replace(/\/+$/, ''); if (c && !out.includes(c)) out.push(c); };
+  const s = seed.trim().toLowerCase();
+  if (!s) return out;
+
+  const host = hostFromSeed(s);
+  if (host) {
+    const bare = host.replace(/^(api|www)\./, '');
+    for (const p of GENERIC_PATHS) {
+      push(`https://api.${bare}${p}`);
+      push(`https://${bare}${p}`);
+    }
+    if (/^(api|www)\./.test(host)) for (const p of GENERIC_PATHS) push(`https://${host}${p}`);
+    return out.slice(0, 14);
+  }
+
+  const slug = normalizeSeed(s) || s.replace(/[^a-z0-9]/g, '');
+  if (slug.length < 2) return out;
+  for (const tld of GENERIC_TLDS) {
+    push(`https://api.${slug}.${tld}/v1`);
+    push(`https://api.${slug}.${tld}`);
+  }
+  for (const tld of GENERIC_TLDS) push(`https://${slug}.${tld}/v1`);
+  return out.slice(0, 20);
+}
+
+/* ══════════════════════════════════════════════════════════
+   RESOLVER
+   ══════════════════════════════════════════════════════════ */
 export function normalizeBaseUrl(raw: string): string {
   let url = String(raw || '').trim().replace(/\/+$/, '');
   url = url.replace(/\/(chat\/completions|completions|models|embeddings|messages)\/?$/i, '');
   return url.replace(/\/+$/, '');
 }
 
-/** Custom config sirf USI id ke liye — koi full-scan nahi (key leak fix) */
 export function getCustomConfig(providerId: string): CustomConfig | null {
   const candidates = [
     CUSTOM_PREFIX + providerId,
@@ -229,38 +391,31 @@ export function getCustomConfig(providerId: string): CustomConfig | null {
           displayName: cfg.displayName || providerId.replace(/^custom_/, '').replace(/_/g, ' '),
         };
       }
-    } catch { /* ignore corrupt entry */ }
+    } catch { /* ignore */ }
   }
   return null;
 }
 
-/**
- * ⚡ UNIVERSE RESOLVER
- * Order: known registry → custom config → null
- * Key-prefix detection YAHAN NAHI hoti (wo sirf 'auto' mode mein use hoti hai)
- * Isse Groq ki key kabhi kisi custom endpoint pe nahi jayegi.
- */
 export function resolveProvider(providerId: string): ResolvedProvider | null {
+  const label = getProviderLabel(providerId);
   const known = PROVIDER_REGISTRY[providerId];
   if (known) {
     return {
       id: providerId,
       baseUrl: normalizeBaseUrl(known.baseUrl),
-      displayName: known.displayName,
+      displayName: label ?? known.displayName,
       isCustom: false,
     };
   }
-
   const custom = getCustomConfig(providerId);
   if (custom) {
     return {
       id: providerId,
       baseUrl: custom.baseUrl,
-      displayName: custom.displayName,
+      displayName: label ?? custom.displayName,
       isCustom: true,
     };
   }
-
   return null;
 }
 
@@ -269,11 +424,11 @@ export function isKnownProvider(id: string): boolean {
 }
 
 export function displayNameFor(id: string): string {
-  return resolveProvider(id)?.displayName
+  return getProviderLabel(id)
+    ?? resolveProvider(id)?.displayName
     ?? id.replace(/^custom_/, '').replace(/_/g, ' ');
 }
 
-/** Naya custom provider save karne ka single entry point */
 export function saveCustomProvider(name: string, baseUrl: string): string {
   const id = 'custom_' + name.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 20);
   const cfg: CustomConfig = { baseUrl: normalizeBaseUrl(baseUrl), displayName: name };
@@ -289,34 +444,20 @@ export function removeCustomProvider(id: string): void {
 }
 
 /* ══════════════════════════════════════════════════════════
-   URL CORRECTIONS — dashboard URLs ko API base mein badlo
+   URL CORRECTIONS — registry se auto-generate
    ══════════════════════════════════════════════════════════ */
-const URL_CORRECTIONS: Record<string, string> = {
-  'aistudio.google.com': PROVIDER_REGISTRY.gemini.baseUrl,
-  'console.groq.com': PROVIDER_REGISTRY.groq.baseUrl,
-  'platform.openai.com': PROVIDER_REGISTRY.openai.baseUrl,
-  'console.anthropic.com': PROVIDER_REGISTRY.anthropic.baseUrl,
-  'console.x.ai': PROVIDER_REGISTRY.xai.baseUrl,
-  'platform.deepseek.com': PROVIDER_REGISTRY.deepseek.baseUrl,
-  'build.nvidia.com': PROVIDER_REGISTRY.nvidia.baseUrl,
-  'openrouter.ai/settings': PROVIDER_REGISTRY.openrouter.baseUrl,
-  'openrouter.ai/keys': PROVIDER_REGISTRY.openrouter.baseUrl,
-  'console.mistral.ai': PROVIDER_REGISTRY.mistral.baseUrl,
-  'dashboard.cohere.com': PROVIDER_REGISTRY.cohere.baseUrl,
-  'api.together.xyz/settings': PROVIDER_REGISTRY.together.baseUrl,
-  'fireworks.ai/account': PROVIDER_REGISTRY.fireworks.baseUrl,
-  'perplexity.ai/settings': PROVIDER_REGISTRY.perplexity.baseUrl,
-  'cloud.cerebras.ai': PROVIDER_REGISTRY.cerebras.baseUrl,
-  'cloud.sambanova.ai': PROVIDER_REGISTRY.sambanova.baseUrl,
-  'app.hyperbolic.xyz': PROVIDER_REGISTRY.hyperbolic.baseUrl,
-  'novita.ai/settings': PROVIDER_REGISTRY.novita.baseUrl,
-  'studio.ai21.com': PROVIDER_REGISTRY.ai21.baseUrl,
-};
+const URL_CORRECTIONS: Record<string, string> = {};
+for (const cfg of Object.values(PROVIDER_REGISTRY)) {
+  try {
+    const dash = new URL(cfg.keyUrl).hostname;
+    URL_CORRECTIONS[dash] = cfg.baseUrl;
+  } catch { /* ignore */ }
+}
 
 export function correctUrl(url: string): string {
   const normalized = normalizeBaseUrl(url);
-  for (const [wrongDomain, correct] of Object.entries(URL_CORRECTIONS)) {
-    if (normalized.includes(wrongDomain)) return correct;
+  for (const [dashHost, correct] of Object.entries(URL_CORRECTIONS)) {
+    if (normalized.includes(dashHost)) return correct;
   }
   return normalized;
 }

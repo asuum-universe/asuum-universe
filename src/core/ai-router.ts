@@ -1,11 +1,11 @@
 /**
- * ai-router.ts — UNIVERSE ROUTER (streaming + any provider)
- * ✅ Koi bhi OpenAI-compatible provider — zero hardcoding
- * ✅ STREAMING ON → first token ~300ms, perceived speed 10x
- * ✅ resolveBaseUrl: provider-ID first → key kabhi galat endpoint pe nahi jayegi
- * ✅ Timeout + abort support
- * ✅ Sanitized errors (no key leaks) · per-provider rate limit
- * ✅ Backward compatible: routeChatRequest() same signature
+ * ai-router.ts — UNIVERSAL ROUTER v5
+ * --------------------------------------------------------------------------
+ * ✅ ADAPTER BY ID **AUR HOSTNAME**: custom provider bhi sahi wire use karega.
+ *    custom_gemini → generativelanguage.googleapis.com → gemini wire.
+ * ✅ DOUBLE-SAFETY fallback models → valid key par "no models" nahi
+ * ✅ DIAGNOSTICS: asuumDebug(pid) / asuumDebugAll()
+ * ✅ Streaming + timeout + abort + sanitized errors + rate limit
  */
 import { loadApiKey, getAllSavedProviders } from './crypto';
 import {
@@ -28,9 +28,7 @@ export interface RouterResponse {
 
 export type TokenHandler = (piece: string, full: string) => void;
 
-/* ══════════════════════════════════════════════════════════
-   RATE LIMITER
-   ══════════════════════════════════════════════════════════ */
+/* ══════════ RATE LIMITER ══════════ */
 const rateLimitMap: Record<string, { count: number; resetAt: number }> = {};
 const RATE_LIMIT_MAX = 20;
 const RATE_LIMIT_WINDOW = 60000;
@@ -47,57 +45,209 @@ function checkRateLimit(providerId: string): boolean {
   return true;
 }
 
-/* ══════════════════════════════════════════════════════════
-   URL RESOLUTION — UNIVERSE, ID-first (key-leak fix)
-   ══════════════════════════════════════════════════════════ */
+/* ══════════ URL RESOLUTION ══════════ */
 export function resolveBaseUrl(providerId: string, apiKey?: string): string | null {
-  /* 1. Provider ID se resolve — registry ya uska apna custom config */
   const resolved = resolveProvider(providerId);
   if (resolved) return resolved.baseUrl;
-
-  /* 2. Sirf 'auto' mode mein key-prefix detection allowed */
   if (providerId === 'auto' && apiKey) {
     const detected = detectProviderFromApiKey(apiKey);
     if (detected) return detected.baseUrl;
   }
-
-  /* ❌ Purana "full scan" HATA DIYA — wo kisi bhi custom URL pe
-     key bhej deta tha. Ab kabhi nahi hoga. */
   return null;
 }
 
-/** Kuch providers /v1 use karte hain, kuch nahi. Dono try karo. */
+function trimSlash(u: string): string { return u.replace(/\/+$/, ''); }
+
 function candidateBases(base: string): string[] {
-  const clean = base.replace(/\/+$/, '');
-  const out = [clean];
-  if (!/\/v\d+(\/openai)?$/i.test(clean) && !/\/openai$/i.test(clean)) {
-    out.push(clean + '/v1');
+  const clean = trimSlash(base);
+  const out: string[] = [clean];
+  const push = (s: string): void => { if (s && !out.includes(s)) out.push(s); };
+  if (/\/v\d+(\/openai)?$/i.test(clean) || /\/openai$/i.test(clean)) {
+    push(clean.replace(/\/v\d+(\/openai)?$/i, ''));
+    push(clean.replace(/\/openai$/i, ''));
+  } else {
+    push(clean + '/v1');
+    push(clean + '/openai/v1');
   }
   return out;
 }
 
-/* ══════════════════════════════════════════════════════════
-   MODEL CACHE + FILTER
-   ══════════════════════════════════════════════════════════ */
+function hostOf(u: string): string {
+  try { return new URL(u.includes('://') ? u : 'https://' + u).hostname.toLowerCase(); }
+  catch { return ''; }
+}
+
+/* ══════════ ADAPTERS ══════════ */
+type Wire = 'openai' | 'anthropic' | 'gemini' | 'cohere';
+
+interface Adapter {
+  wire: Wire;
+  listUrls?: (base: string, key: string) => string[];
+  listHeaders: (key: string) => Record<string, string>;
+  fallbackModels: string[];
+}
+
+const bearer = (key: string): Record<string, string> => ({
+  Authorization: `Bearer ${key}`,
+  Accept: 'application/json',
+});
+
+const GENERIC: Adapter = { wire: 'openai', listHeaders: bearer, fallbackModels: [] };
+
+const ADAPTERS: Record<string, Adapter> = {
+  gemini: {
+    wire: 'gemini',
+    listHeaders: bearer,
+    listUrls: (_b, key) => [
+      `https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${encodeURIComponent(key)}`,
+      `https://generativelanguage.googleapis.com/v1/models?pageSize=200&key=${encodeURIComponent(key)}`,
+    ],
+    fallbackModels: [
+      'gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash',
+      'gemini-1.5-flash-8b', 'gemini-1.5-pro', 'gemini-pro',
+    ],
+  },
+  anthropic: {
+    wire: 'anthropic',
+    listHeaders: (key) => ({
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true',
+      Accept: 'application/json',
+    }),
+    fallbackModels: [
+      'claude-sonnet-4-20250514', 'claude-3-7-sonnet-20250219',
+      'claude-3-5-sonnet-20241022', 'claude-3-5-haiku-20241022',
+      'claude-3-opus-20240229',
+    ],
+  },
+  cohere: {
+    wire: 'cohere',
+    listHeaders: bearer,
+    listUrls: () => ['https://api.cohere.ai/v2/models?page_size=200'],
+    fallbackModels: ['command-r-plus', 'command-r', 'command-a-03-2025'],
+  },
+  openrouter: {
+    wire: 'openai', listHeaders: bearer,
+    listUrls: () => ['https://openrouter.ai/api/v1/models'],
+    fallbackModels: ['meta-llama/llama-3.3-70b-instruct', 'google/gemini-2.0-flash-001'],
+  },
+  groq: {
+    wire: 'openai', listHeaders: bearer,
+    fallbackModels: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'gemma2-9b-it'],
+  },
+  xai: { wire: 'openai', listHeaders: bearer, fallbackModels: ['grok-4', 'grok-3', 'grok-2-latest'] },
+  openai: {
+    wire: 'openai', listHeaders: bearer,
+    fallbackModels: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'o4-mini'],
+  },
+  deepseek: { wire: 'openai', listHeaders: bearer, fallbackModels: ['deepseek-chat', 'deepseek-reasoner'] },
+  mistral: {
+    wire: 'openai', listHeaders: bearer,
+    fallbackModels: ['mistral-large-latest', 'mistral-small-latest', 'open-mistral-nemo'],
+  },
+  nvidia: {
+    wire: 'openai', listHeaders: bearer,
+    fallbackModels: ['meta/llama-3.1-8b-instruct', 'nvidia/llama-3.1-nemotron-70b-instruct'],
+  },
+  perplexity: { wire: 'openai', listHeaders: bearer, fallbackModels: ['sonar', 'sonar-pro'] },
+  cerebras: { wire: 'openai', listHeaders: bearer, fallbackModels: ['llama3.1-8b', 'llama-3.3-70b'] },
+  sambanova: {
+    wire: 'openai', listHeaders: bearer,
+    fallbackModels: ['Meta-Llama-3.1-8B-Instruct', 'Meta-Llama-3.3-70B-Instruct'],
+  },
+  together: {
+    wire: 'openai', listHeaders: bearer,
+    fallbackModels: ['meta-llama/Llama-3.3-70B-Instruct-Turbo', 'Qwen/Qwen2.5-7B-Instruct-Turbo'],
+  },
+  fireworks: {
+    wire: 'openai', listHeaders: bearer,
+    fallbackModels: ['accounts/fireworks/models/llama-v3p1-8b-instruct'],
+  },
+  ai21: { wire: 'openai', listHeaders: bearer, fallbackModels: ['jamba-1.5-mini', 'jamba-1.5-large'] },
+  novita: {
+    wire: 'openai', listHeaders: bearer,
+    fallbackModels: ['meta-llama/llama-3.1-8b-instruct', 'qwen/qwen-2.5-7b-instruct'],
+  },
+  hyperbolic: {
+    wire: 'openai', listHeaders: bearer,
+    fallbackModels: ['meta-llama/Meta-Llama-3.1-8B-Instruct', 'Qwen/Qwen2.5-7B-Instruct'],
+  },
+};
+
+/* ⚡ HOSTNAME → adapter. Custom providers ke liye universal detection. */
+const HOST_ADAPTERS: Array<{ re: RegExp; id: string }> = [
+  { re: /generativelanguage\.googleapis\.com$/i, id: 'gemini' },
+  { re: /(^|\.)ai\.google\.dev$/i, id: 'gemini' },
+  { re: /anthropic\.com$/i, id: 'anthropic' },
+  { re: /cohere\.(ai|com)$/i, id: 'cohere' },
+  { re: /openrouter\.ai$/i, id: 'openrouter' },
+  { re: /groq\.com$/i, id: 'groq' },
+  { re: /(^|\.)x\.ai$/i, id: 'xai' },
+  { re: /openai\.com$/i, id: 'openai' },
+  { re: /deepseek\.com$/i, id: 'deepseek' },
+  { re: /mistral\.ai$/i, id: 'mistral' },
+  { re: /nvidia\.com$/i, id: 'nvidia' },
+  { re: /perplexity\.ai$/i, id: 'perplexity' },
+  { re: /cerebras\.(ai|net)$/i, id: 'cerebras' },
+  { re: /sambanova\.(ai|cloud)$/i, id: 'sambanova' },
+  { re: /together\.(xyz|ai)$/i, id: 'together' },
+  { re: /fireworks\.ai$/i, id: 'fireworks' },
+  { re: /ai21\.com$/i, id: 'ai21' },
+  { re: /novita\.ai$/i, id: 'novita' },
+  { re: /hyperbolic\.(xyz|ai)$/i, id: 'hyperbolic' },
+];
+
+/** ID se, phir custom_ naam se, phir hostname se adapter dhundo */
+function adapterFor(pid: string, baseUrl?: string | null): Adapter {
+  const direct = ADAPTERS[pid];
+  if (direct) return direct;
+
+  const bare = pid.replace(/^custom_/, '').toLowerCase();
+  if (ADAPTERS[bare]) return ADAPTERS[bare];
+  for (const k of Object.keys(ADAPTERS)) {
+    if (bare === k || bare.startsWith(k)) return ADAPTERS[k];
+  }
+
+  const host = hostOf(baseUrl ?? '');
+  if (host) {
+    for (const h of HOST_ADAPTERS) if (h.re.test(host)) return ADAPTERS[h.id];
+  }
+  return GENERIC;
+}
+
+/* ══════════ CACHES + TRACE ══════════ */
 const modelCache: Record<string, string> = {};
 const modelListCache: Record<string, { list: string[]; at: number }> = {};
 const MODEL_LIST_TTL = 300000;
 
+interface Trace {
+  pid: string;
+  label: string;
+  keyPresent: boolean;
+  baseUrl: string | null;
+  wire: Wire;
+  adapterMatched: boolean;
+  tried: string[];
+  modelsFound: number;
+  usedFallback: boolean;
+  at: number;
+}
+const traces: Record<string, Trace> = {};
+
 const MODEL_BLACKLIST = [
   /prompt-guard/i, /guardrail/i, /embedding/i, /whisper/i,
-  /tts/i, /dall-e/i, /image/i, /audio/i, /moderation/i,
+  /tts/i, /dall-e/i, /imagen/i, /image/i, /audio/i, /moderation/i,
   /text-embedding/i, /rerank/i, /translate/i, /safety/i,
-  /classifier/i, /tokenize/i, /detoxify/i,
-  /speech/i, /transcribe/i, /synthesize/i, /realtime/i,
+  /classifier/i, /tokenize/i, /detoxify/i, /aqa/i,
+  /speech/i, /transcribe/i, /synthesize/i, /realtime/i, /computer-use/i,
 ];
 
 function isChatModel(id: string): boolean {
   return !MODEL_BLACKLIST.some(p => p.test(id));
 }
 
-/* ══════════════════════════════════════════════════════════
-   LANGUAGE DETECTION
-   ══════════════════════════════════════════════════════════ */
+/* ══════════ LANGUAGE ══════════ */
 function detectUserLanguage(messages: ChatMessage[]): string {
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i].role !== 'user') continue;
@@ -133,183 +283,344 @@ function buildMessages(messages: ChatMessage[]): ChatMessage[] {
   return [{ role: 'system', content: system }, ...tagged];
 }
 
-/* ══════════════════════════════════════════════════════════
-   MODEL PARSER
-   ══════════════════════════════════════════════════════════ */
+/* ══════════ MODEL PARSER ══════════ */
 function extractModelIds(data: unknown): string[] {
   const ids: string[] = [];
+
   function search(obj: unknown, depth: number): void {
-    if (depth > 4 || !obj) return;
-    if (Array.isArray(obj)) { obj.forEach(item => search(item, depth + 1)); return; }
-    if (typeof obj === 'object') {
-      const rec = obj as Record<string, unknown>;
-      for (const field of ['id', 'name', 'model', 'modelId', 'model_id']) {
-        const v = rec[field];
-        if (typeof v === 'string' && v.length > 2) {
-          const val = v.replace(/^models\//, '').replace(/^model\//, '');
-          if (val.length > 2 && !ids.includes(val)) ids.push(val);
-        }
-      }
-      Object.values(rec).forEach(v => search(v, depth + 1));
+    if (depth > 5 || !obj) return;
+    if (Array.isArray(obj)) { obj.forEach(i => search(i, depth + 1)); return; }
+    if (typeof obj !== 'object') return;
+    const rec = obj as Record<string, unknown>;
+
+    const methods = rec['supportedGenerationMethods'];
+    if (Array.isArray(methods) && methods.length) {
+      if (!methods.some(m => typeof m === 'string' && /generateContent/i.test(m))) return;
     }
+    const endpoints = rec['endpoints'];
+    if (Array.isArray(endpoints) && endpoints.length) {
+      if (!endpoints.some(m => typeof m === 'string' && /chat/i.test(m))) return;
+    }
+
+    for (const field of ['id', 'name', 'model', 'modelId', 'model_id']) {
+      const v = rec[field];
+      if (typeof v !== 'string') continue;
+      const val = v.replace(/^models\//, '').replace(/^model\//, '').replace(/^tunedModels\//, '').trim();
+      if (val.length > 2 && !ids.includes(val)) ids.push(val);
+    }
+    Object.values(rec).forEach(v => search(v, depth + 1));
   }
   search(data, 0);
 
   return [...new Set(ids)]
-    .filter(id => !id.includes('://') && !id.includes(' ') && id.length <= 100 && isChatModel(id))
+    .filter(id => !id.includes('://') && !id.includes(' ') && id.length <= 120 && isChatModel(id))
     .sort((a, b) => {
       const score = (s: string): number => {
-        if (/chat|instruct|instant|flash/i.test(s)) return 0;
-        if (/mini|small|8b|7b|9b/i.test(s)) return 1;
-        if (/70b|405b|pro/i.test(s)) return 2;
+        if (/flash|instant|haiku|mini|lite/i.test(s)) return 0;
+        if (/chat|instruct|sonnet/i.test(s)) return 1;
+        if (/pro|opus|large|70b|405b/i.test(s)) return 2;
         return 3;
       };
       return score(a) - score(b);
     });
 }
 
-/* ══════════════════════════════════════════════════════════
-   FETCH MODELS — tries base and base+/v1
-   ══════════════════════════════════════════════════════════ */
+/* ══════════ FETCH MODELS ══════════ */
+async function getJSON(url: string, headers: Record<string, string>, ms = 15000): Promise<unknown | null> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), ms);
+  try {
+    const res = await fetch(url, { headers, signal: ac.signal });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch { return null; }
+  finally { clearTimeout(timer); }
+}
+
 export async function fetchModelsForProvider(providerId: string): Promise<string[]> {
   let apiKey: string | null = null;
-  try { apiKey = await loadApiKey(providerId); } catch { return []; }
-  if (!apiKey) return [];
+  try { apiKey = await loadApiKey(providerId); } catch { apiKey = null; }
 
-  const baseUrl = resolveBaseUrl(providerId, apiKey);
-  if (!baseUrl) return [];
+  const baseUrl = resolveBaseUrl(providerId, apiKey ?? undefined);
+  const ad = adapterFor(providerId, baseUrl);
+
+  const tr: Trace = {
+    pid: providerId, label: displayNameFor(providerId),
+    keyPresent: !!apiKey, baseUrl, wire: ad.wire,
+    adapterMatched: ad !== GENERIC,
+    tried: [], modelsFound: 0, usedFallback: false, at: Date.now(),
+  };
+  traces[providerId] = tr;
+
+  if (!apiKey) return [];
 
   const cacheKey = providerId + ':' + apiKey.slice(0, 8);
   const cached = modelListCache[cacheKey];
-  if (cached && Date.now() - cached.at < MODEL_LIST_TTL) return cached.list;
-
-  for (const base of candidateBases(baseUrl)) {
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), 15000);
-    try {
-      const res = await fetch(base + '/models', {
-        headers: { Authorization: 'Bearer ' + apiKey, Accept: 'application/json' },
-        signal: ac.signal,
-      });
-      if (!res.ok) continue;
-      const models = extractModelIds(await res.json());
-      if (models.length) {
-        modelListCache[cacheKey] = { list: models, at: Date.now() };
-        return models;
-      }
-    } catch { /* try next candidate */ }
-    finally { clearTimeout(timer); }
+  if (cached && Date.now() - cached.at < MODEL_LIST_TTL) {
+    tr.modelsFound = cached.list.length;
+    return cached.list;
   }
-  return [];
+
+  const save = (list: string[], fb: boolean): string[] => {
+    tr.modelsFound = list.length;
+    tr.usedFallback = fb;
+    if (list.length) modelListCache[cacheKey] = { list, at: Date.now() };
+    return list;
+  };
+
+  if (baseUrl) {
+    for (const base of candidateBases(baseUrl)) {
+      const url = trimSlash(base) + '/models';
+      tr.tried.push(url);
+      const data = await getJSON(url, ad.listHeaders(apiKey));
+      if (data) {
+        const models = extractModelIds(data);
+        if (models.length) return save(models, false);
+      }
+    }
+  }
+
+  if (ad.listUrls) {
+    for (const url of ad.listUrls(baseUrl ?? '', apiKey)) {
+      tr.tried.push(url.split('?')[0]);
+      const hdrs = /[?&]key=/.test(url) ? { Accept: 'application/json' } : ad.listHeaders(apiKey);
+      const data = await getJSON(url, hdrs);
+      if (data) {
+        const models = extractModelIds(data);
+        if (models.length) return save(models, false);
+      }
+    }
+  }
+
+  return save([...ad.fallbackModels], true);
 }
 
-/* ══════════════════════════════════════════════════════════
-   SANITIZED ERRORS
-   ══════════════════════════════════════════════════════════ */
+/* ══════════ ERRORS ══════════ */
 function httpError(model: string, status: number): Error {
+  if (status === 400) return new Error(`${model}: Bad request`);
   if (status === 401) return new Error(`${model}: Invalid API key`);
   if (status === 402) return new Error(`${model}: Insufficient balance`);
   if (status === 403) return new Error(`${model}: Access denied`);
   if (status === 404) return new Error(`${model}: Model or endpoint not found`);
+  if (status === 413) return new Error(`${model}: Message too long`);
   if (status === 429) return new Error(`${model}: Rate limit exceeded`);
   if (status >= 500) return new Error(`${model}: Provider server error (${status})`);
   return new Error(`${model}: Request failed (${status})`);
 }
 
-/* ══════════════════════════════════════════════════════════
-   STREAMING CHAT — SSE parser + JSON fallback
-   ══════════════════════════════════════════════════════════ */
-interface StreamChunk {
-  choices?: Array<{ delta?: { content?: string | null }; message?: { content?: string | null } }>;
+/* ══════════ SSE ══════════ */
+async function readSSE(
+  body: ReadableStream<Uint8Array>,
+  pick: (j: unknown) => string,
+  onToken?: TokenHandler
+): Promise<string> {
+  const reader = body.getReader();
+  const dec = new TextDecoder();
+  let buf = '', full = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split('\n');
+    buf = lines.pop() ?? '';
+    for (const line of lines) {
+      const t = line.trim();
+      if (!t || t.startsWith(':') || t.startsWith('event:')) continue;
+      if (!t.startsWith('data:')) continue;
+      const payload = t.slice(5).trim();
+      if (payload === '[DONE]') return full;
+      try {
+        const piece = pick(JSON.parse(payload));
+        if (piece) { full += piece; if (onToken) onToken(piece, full); }
+      } catch { /* skip */ }
+    }
+  }
+  return full;
 }
 
-async function tryChatStream(
-  baseUrl: string,
-  model: string,
-  apiKey: string,
-  messages: ChatMessage[],
-  providerId: string,
-  onToken?: TokenHandler,
-  externalSignal?: AbortSignal
-): Promise<string> {
-  if (!checkRateLimit(providerId)) throw new Error('Rate limit exceeded. Please wait a moment.');
+function linkSignal(ac: AbortController, external?: AbortSignal): void {
+  if (!external) return;
+  if (external.aborted) ac.abort();
+  else external.addEventListener('abort', () => ac.abort(), { once: true });
+}
 
+/* ══════════ WIRE: OPENAI ══════════ */
+interface OAChunk {
+  choices?: Array<{ delta?: { content?: string | null }; message?: { content?: string | null }; text?: string | null }>;
+}
+
+async function chatOpenAI(
+  baseUrl: string, model: string, apiKey: string, messages: ChatMessage[],
+  onToken?: TokenHandler, external?: AbortSignal
+): Promise<string> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 90000);
-  if (externalSignal) {
-    if (externalSignal.aborted) ac.abort();
-    else externalSignal.addEventListener('abort', () => ac.abort(), { once: true });
-  }
-
+  linkSignal(ac, external);
   try {
-    const res = await fetch(baseUrl + '/chat/completions', {
+    const res = await fetch(trimSlash(baseUrl) + '/chat/completions', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + apiKey,
-        Accept: 'text/event-stream',
-      },
-      body: JSON.stringify({
-        model,
-        messages: buildMessages(messages),
-        max_tokens: 2048,
-        temperature: 0.7,
-        stream: true,
-      }),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, Accept: 'text/event-stream' },
+      body: JSON.stringify({ model, messages: buildMessages(messages), max_tokens: 2048, temperature: 0.7, stream: true }),
       signal: ac.signal,
     });
-
     if (!res.ok) throw httpError(model, res.status);
-
     const ctype = res.headers.get('content-type') || '';
-
-    /* Provider stream support nahi karta → normal JSON parse */
     if (!res.body || ctype.includes('application/json')) {
-      const data = await res.json() as StreamChunk;
-      const text = data.choices?.[0]?.message?.content ?? '';
+      const d = await res.json() as OAChunk;
+      const text = d.choices?.[0]?.message?.content ?? d.choices?.[0]?.text ?? '';
       if (text && onToken) onToken(text, text);
       return text;
     }
-
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    let full = '';
-
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const lines = buf.split('\n');
-      buf = lines.pop() ?? '';
-
-      for (const line of lines) {
-        const t = line.trim();
-        if (!t || t.startsWith(':')) continue;
-        if (!t.startsWith('data:')) continue;
-        const payload = t.slice(5).trim();
-        if (payload === '[DONE]') return full;
-        try {
-          const j = JSON.parse(payload) as StreamChunk;
-          const piece = j.choices?.[0]?.delta?.content
-            ?? j.choices?.[0]?.message?.content
-            ?? '';
-          if (piece) {
-            full += piece;
-            if (onToken) onToken(piece, full);
-          }
-        } catch { /* malformed SSE line — skip */ }
-      }
-    }
-    return full;
-  } finally {
-    clearTimeout(timer);
-  }
+    return await readSSE(res.body, (j) => {
+      const c = j as OAChunk;
+      return c.choices?.[0]?.delta?.content ?? c.choices?.[0]?.message?.content ?? c.choices?.[0]?.text ?? '';
+    }, onToken);
+  } finally { clearTimeout(timer); }
 }
 
-/* ══════════════════════════════════════════════════════════
-   ROUTE — STREAMING (naya, recommended)
-   ══════════════════════════════════════════════════════════ */
+/* ══════════ WIRE: ANTHROPIC ══════════ */
+interface AntChunk { type?: string; delta?: { text?: string | null }; content?: Array<{ text?: string | null }> }
+
+async function chatAnthropic(
+  baseUrl: string, model: string, apiKey: string, messages: ChatMessage[],
+  onToken?: TokenHandler, external?: AbortSignal
+): Promise<string> {
+  const built = buildMessages(messages);
+  const sys = built.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
+  const turns = built.filter(m => m.role !== 'system').map(m => ({ role: m.role, content: m.content }));
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 90000);
+  linkSignal(ac, external);
+  try {
+    const root = trimSlash(baseUrl || 'https://api.anthropic.com').replace(/\/v1$/, '');
+    const res = await fetch(root + '/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json', 'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify({ model, system: sys, messages: turns, max_tokens: 2048, temperature: 0.7, stream: true }),
+      signal: ac.signal,
+    });
+    if (!res.ok) throw httpError(model, res.status);
+    const ctype = res.headers.get('content-type') || '';
+    if (!res.body || ctype.includes('application/json')) {
+      const d = await res.json() as AntChunk;
+      const text = (d.content ?? []).map(c => c.text ?? '').join('');
+      if (text && onToken) onToken(text, text);
+      return text;
+    }
+    return await readSSE(res.body, (j) => {
+      const c = j as AntChunk;
+      return c.type === 'content_block_delta' ? (c.delta?.text ?? '') : '';
+    }, onToken);
+  } finally { clearTimeout(timer); }
+}
+
+/* ══════════ WIRE: GEMINI NATIVE ══════════ */
+interface GemChunk { candidates?: Array<{ content?: { parts?: Array<{ text?: string | null }> } }> }
+
+async function chatGeminiNative(
+  model: string, apiKey: string, messages: ChatMessage[],
+  onToken?: TokenHandler, external?: AbortSignal
+): Promise<string> {
+  const built = buildMessages(messages);
+  const sys = built.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
+  const contents = built.filter(m => m.role !== 'system').map(m => ({
+    role: m.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: m.content }],
+  }));
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 90000);
+  linkSignal(ac, external);
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify({
+        contents,
+        systemInstruction: { parts: [{ text: sys }] },
+        generationConfig: { maxOutputTokens: 2048, temperature: 0.7 },
+      }),
+      signal: ac.signal,
+    });
+    if (!res.ok) throw httpError(model, res.status);
+    if (!res.body) {
+      const d = await res.json() as GemChunk;
+      const text = (d.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('');
+      if (text && onToken) onToken(text, text);
+      return text;
+    }
+    return await readSSE(res.body, (j) => {
+      const c = j as GemChunk;
+      return (c.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('');
+    }, onToken);
+  } finally { clearTimeout(timer); }
+}
+
+/* ══════════ WIRE: COHERE ══════════ */
+interface CoChunk {
+  type?: string;
+  delta?: { message?: { content?: { text?: string | null } } };
+  message?: { content?: Array<{ text?: string | null }> };
+}
+
+async function chatCohere(
+  baseUrl: string, model: string, apiKey: string, messages: ChatMessage[],
+  onToken?: TokenHandler, external?: AbortSignal
+): Promise<string> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 90000);
+  linkSignal(ac, external);
+  try {
+    const root = trimSlash(baseUrl || 'https://api.cohere.ai').replace(/\/v2$/, '');
+    const res = await fetch(root + '/v2/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, Accept: 'text/event-stream' },
+      body: JSON.stringify({ model, messages: buildMessages(messages), max_tokens: 2048, temperature: 0.7, stream: true }),
+      signal: ac.signal,
+    });
+    if (!res.ok) throw httpError(model, res.status);
+    const ctype = res.headers.get('content-type') || '';
+    if (!res.body || ctype.includes('application/json')) {
+      const d = await res.json() as CoChunk;
+      const text = (d.message?.content ?? []).map(c => c.text ?? '').join('');
+      if (text && onToken) onToken(text, text);
+      return text;
+    }
+    return await readSSE(res.body, (j) => {
+      const c = j as CoChunk;
+      return c.type === 'content-delta' ? (c.delta?.message?.content?.text ?? '') : '';
+    }, onToken);
+  } finally { clearTimeout(timer); }
+}
+
+/* ══════════ DISPATCH ══════════ */
+async function tryChatStream(
+  baseUrl: string, model: string, apiKey: string, messages: ChatMessage[],
+  providerId: string, onToken?: TokenHandler, externalSignal?: AbortSignal
+): Promise<string> {
+  if (!checkRateLimit(providerId)) throw new Error('Rate limit exceeded. Please wait a moment.');
+  const ad = adapterFor(providerId, baseUrl);
+
+  if (ad.wire === 'anthropic') return chatAnthropic(baseUrl, model, apiKey, messages, onToken, externalSignal);
+  if (ad.wire === 'cohere') return chatCohere(baseUrl, model, apiKey, messages, onToken, externalSignal);
+
+  if (ad.wire === 'gemini') {
+    if (baseUrl) {
+      try { return await chatOpenAI(baseUrl, model, apiKey, messages, onToken, externalSignal); }
+      catch (e) { if (externalSignal?.aborted) throw e; }
+    }
+    return chatGeminiNative(model, apiKey, messages, onToken, externalSignal);
+  }
+
+  return chatOpenAI(baseUrl, model, apiKey, messages, onToken, externalSignal);
+}
+
+/* ══════════ ROUTE — STREAMING ══════════ */
 export async function routeChatRequestStream(
   messages: ChatMessage[],
   onToken: TokenHandler,
@@ -329,25 +640,27 @@ export async function routeChatRequestStream(
   if (!saved.length) throw new Error('No API keys found. Add a key in Model Hub.');
 
   const attempt = async (pid: string, limit: number): Promise<RouterResponse> => {
+    const label = displayNameFor(pid);
     let apiKey: string | null = null;
-    try { apiKey = await loadApiKey(pid); } catch { throw new Error('Failed to load key for ' + displayNameFor(pid)); }
-    if (!apiKey) throw new Error('No key found for ' + displayNameFor(pid));
+    try { apiKey = await loadApiKey(pid); } catch { throw new Error('Failed to load key for ' + label); }
+    if (!apiKey) throw new Error('No key found for ' + label);
 
     const baseUrl = resolveBaseUrl(pid, apiKey);
-    if (!baseUrl) throw new Error(displayNameFor(pid) + ': No base URL. Reconnect in Model Hub.');
+    const ad = adapterFor(pid, baseUrl);
+
+    if (!baseUrl && ad.wire === 'openai' && !ad.listUrls && !ad.fallbackModels.length) {
+      throw new Error(label + ' [' + pid + ']: No base URL. Reconnect in Model Hub.');
+    }
 
     const cacheKey = pid + ':' + apiKey.slice(0, 8);
-    const bases = candidateBases(baseUrl);
+    const bases = baseUrl ? candidateBases(baseUrl) : [''];
 
     const pinned = selectedModel !== 'auto' ? selectedModel : modelCache[cacheKey];
     if (pinned) {
       for (const base of bases) {
         try {
           const text = await tryChatStream(base, pinned, apiKey, messages, pid, onToken, signal);
-          if (text) {
-            modelCache[cacheKey] = pinned;
-            return { text, provider: pid, model: pinned };
-          }
+          if (text) { modelCache[cacheKey] = pinned; return { text, provider: pid, model: pinned }; }
         } catch (e) {
           if (signal?.aborted) throw e;
           delete modelCache[cacheKey];
@@ -355,25 +668,29 @@ export async function routeChatRequestStream(
       }
     }
 
-    const models = await fetchModelsForProvider(pid);
-    if (!models.length) throw new Error(displayNameFor(pid) + ': No chat models found. Check key and URL.');
+    let models = await fetchModelsForProvider(pid);
+    if (!models.length && ad.fallbackModels.length) models = [...ad.fallbackModels];
+    if (!models.length) {
+      throw new Error(
+        label + ' [' + pid + ']: No chat models found. ' +
+        (baseUrl ? 'Endpoint: ' + hostOf(baseUrl) + '. ' : 'No base URL set. ') +
+        'Run asuumDebug("' + pid + '") in console, or re-connect the key.'
+      );
+    }
 
     let lastErr = 'All chat models failed';
     for (const model of models.slice(0, limit)) {
       for (const base of bases) {
         try {
           const text = await tryChatStream(base, model, apiKey, messages, pid, onToken, signal);
-          if (text) {
-            modelCache[cacheKey] = model;
-            return { text, provider: pid, model };
-          }
+          if (text) { modelCache[cacheKey] = model; return { text, provider: pid, model }; }
         } catch (e) {
           if (signal?.aborted) throw e;
           lastErr = e instanceof Error ? e.message : 'Unknown error';
         }
       }
     }
-    throw new Error(displayNameFor(pid) + ': ' + lastErr);
+    throw new Error(label + ': ' + lastErr);
   };
 
   if (selectedId !== 'auto') {
@@ -394,9 +711,7 @@ export async function routeChatRequestStream(
   throw new Error('All providers failed: ' + errors.join(' | '));
 }
 
-/* ══════════════════════════════════════════════════════════
-   ROUTE — NON-STREAMING (backward compatible)
-   ══════════════════════════════════════════════════════════ */
+/* ══════════ ROUTE — NON-STREAMING ══════════ */
 export async function routeChatRequest(
   messages: ChatMessage[],
   preferredProvider?: string,
@@ -404,15 +719,56 @@ export async function routeChatRequest(
 ): Promise<RouterResponse> {
   let out = '';
   return routeChatRequestStream(
-    messages,
-    (_piece, full) => { out = full; },
-    preferredProvider,
-    preferredModel
+    messages, (_p, full) => { out = full; }, preferredProvider, preferredModel
   ).then(r => ({ ...r, text: r.text || out }));
 }
 
 export function getAvailableProviders(): string[] {
   return Object.keys(PROVIDER_REGISTRY);
+}
+
+/* ══════════ DEBUG ══════════ */
+export async function debugProvider(pid: string): Promise<void> {
+  const models = await fetchModelsForProvider(pid);
+  const tr = traces[pid];
+  console.log('── Asuum debug:', pid, '──');
+  console.log('label       :', tr?.label);
+  console.log('wire        :', tr?.wire);
+  console.log('adapter hit :', tr?.adapterMatched);
+  console.log('key present :', tr?.keyPresent);
+  console.log('base URL    :', tr?.baseUrl);
+  console.log('endpoints   :', tr?.tried);
+  console.log('models      :', models.length, models.slice(0, 8));
+  console.log('fallback?   :', tr?.usedFallback);
+  if (!tr?.keyPresent) console.warn('⚠️ Key load nahi hui — re-connect karo');
+  if (!tr?.adapterMatched) console.warn('⚠️ GENERIC adapter — hostname se match nahi hua');
+}
+
+export async function debugAll(): Promise<void> {
+  let ids: string[] = [];
+  try { ids = await getAllSavedProviders(); } catch { ids = []; }
+  console.log('── Connected providers ──');
+  console.table(ids.map(id => ({
+    id,
+    label: displayNameFor(id),
+    baseUrl: resolveBaseUrl(id) ?? '(none)',
+    wire: adapterFor(id, resolveBaseUrl(id)).wire,
+    adapter: adapterFor(id, resolveBaseUrl(id)) !== GENERIC,
+  })));
+  let sel = 'auto';
+  try { sel = localStorage.getItem('asuum_selected_provider') || 'auto'; } catch { /* ignore */ }
+  console.log('selected provider:', sel);
+}
+
+declare global {
+  interface Window {
+    asuumDebug?: (pid: string) => Promise<void>;
+    asuumDebugAll?: () => Promise<void>;
+  }
+}
+if (typeof window !== 'undefined') {
+  window.asuumDebug = debugProvider;
+  window.asuumDebugAll = debugAll;
 }
 
 export { detectProviderFromApiKey, PROVIDER_REGISTRY } from './providers';
