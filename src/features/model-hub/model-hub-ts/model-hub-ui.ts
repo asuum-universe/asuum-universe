@@ -1,9 +1,11 @@
 /**
- * model-hub-ui.ts — Model Hub · MAGIC CONNECT v11
- * ✅ Sirf key paste → provider + endpoint + naam sab auto
- * ✅ Koi Base URL field nahi. 3-layer discovery (catalog / domains / key-driven)
- * ✅ Known provider milne par uska native adapter use hota hai (custom_ nahi banta)
- * ✅ Connected card pe inline rename
+ * model-hub-ui.ts — Model Hub · MAGIC CONNECT + UNIVERSAL DISCOVERY + FREE MODE v13
+ * ✅ Sirf key paste → provider + endpoint + naam auto (3-layer discovery)
+ * ✅ Universal search: koi bhi company → Wikipedia/Wikidata/HF se
+ *    official website + asli logo + Connect card
+ * ✅ FREE CLOUD: bina key, bina login — browser-direct Pollinations
+ * ✅ Discovered domain logo-hunter ko feed hota hai (accurate logos)
+ * ✅ Inline rename · scan details · local models
  */
 import { saveApiKey, deleteApiKey, getAllSavedProviders } from '../../../core/crypto';
 import {
@@ -11,7 +13,9 @@ import {
   displayNameFor, setProviderLabel, clearProviderLabel, autoNameFromKey,
 } from '../../../core/providers';
 import { probeApiKey, discoverEndpoint, type DiscoverStage } from '../../../core/key-validate';
-import { providerMark, localModelMark, wireProviderLogos, refreshProviderLogos } from '../../../core/provider-logo';
+import { providerMark, localModelMark, domainMark, wireProviderLogos, refreshProviderLogos } from '../../../core/provider-logo';
+import { discoverCompanies, apiKeySearchUrl, learnDomain, clearDiscoveryCache, type DiscoveredCompany } from '../../../core/web-discovery';
+import { FREE_PROVIDER_ID, FREE_LABEL } from '../../../core/free-ai';
 import { LOCAL_MODELS, connectExternalServer, searchHFModels, getOrAnalyzeDevice, reAnalyzeDevice, type HFSearchResult, type DeviceProfile } from '../../../core/local-ai';
 import { enqueueDownload, getDownloads, getInstalledModels, onDownloadsChange, pauseItem, resumeItem, cancelItem, removeInstalled, clearEverything, initDownloadManager, type DownloadItem } from '../../../core/download-manager';
 import { loadUniverseProviders, getCachedProviders, searchUniverseProviders, providerCacheAge, priceLabel, contextLabel, type UniverseProvider, type ProviderFilter } from '../../../core/provider-search';
@@ -46,6 +50,7 @@ const I_GLOBE = svg('<circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5
 const I_SPARK = svg('<path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z"/>', 1.7);
 const I_INFO = svg('<circle cx="12" cy="12" r="9.5"/><line x1="12" y1="11" x2="12" y2="16.5"/><circle cx="12" cy="7.8" r="1.1" fill="currentColor" stroke="none"/>', 1.8);
 const I_EDIT = svg('<path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>', 1.8);
+const I_EXTERNAL = svg('<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>', 1.8);
 const I_MAX = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.6" y="1.6" width="8.8" height="8.8" rx="1.6"/></svg>';
 const I_RESTORE = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3.6" y="1.6" width="6.8" height="6.8" rx="1.4"/><path d="M8.4 10.4H3a1.4 1.4 0 0 1-1.4-1.4V3.6"/></svg>';
 const I_CLOSE = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="2.6" y1="2.6" x2="9.4" y2="9.4"/><line x1="9.4" y1="2.6" x2="2.6" y2="9.4"/></svg>';
@@ -92,6 +97,7 @@ const head = (l: string, m = '', c = ''): string => `<div class="mh-section-head
 const ago = (ms: number | null): string => { if (ms === null) return 'not synced'; const m = Math.floor(ms / 60000); if (m < 1) return 'just now'; if (m < 60) return `${m}m ago`; const h = Math.floor(m / 60); return h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`; };
 
 function displayName(pid: string): string {
+  if (pid === FREE_PROVIDER_ID) return FREE_LABEL;
   const renamed = displayNameFor(pid);
   if (renamed && renamed !== pid.replace(/^custom_/, '').replace(/_/g, ' ')) return renamed;
   const c = CARDS.find(x => x.id === pid); if (c) return c.name;
@@ -122,7 +128,7 @@ function markForInstalled(id: string, name: string): string {
   return localModelMark(id, name, known?.url ?? dl?.url ?? '');
 }
 
-/* ── MAGIC-CONNECT STYLES ── */
+/* ── STYLES ── */
 let magicStyled = false;
 function injectMagicStyles(): void {
   if (magicStyled || document.getElementById('mhMagicStyles')) { magicStyled = true; return; }
@@ -143,6 +149,18 @@ function injectMagicStyles(): void {
 .mh-rename-btn:hover{background:var(--theme-surface-hover,#f4f4f5);color:var(--theme-text-primary,#18181b)}
 .mh-rename-btn svg{width:11px;height:11px}
 .mh-name-input{flex:1;min-width:0;padding:3px 7px;border-radius:6px;border:1px solid var(--theme-text-muted,#a1a1aa);background:var(--theme-bg,#fff);color:var(--theme-text-primary,#18181b);font-family:inherit;font-size:13px;font-weight:600;outline:none}
+.mh-disc-head{display:flex;align-items:center;gap:8px;margin:16px 0 9px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--theme-text-muted,#71717a)}
+.mh-disc-head svg{width:13px;height:13px}
+.mh-disc-head .ln{flex:1;height:1px;background:var(--theme-border,#e4e4e7)}
+.mh-disc-src{font-size:9.5px;font-weight:700;letter-spacing:.05em;padding:2px 6px;border-radius:5px;background:var(--theme-surface-hover,#f4f4f5);color:var(--theme-text-muted,#71717a);text-transform:uppercase}
+.mh-disc-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mh-disc-note{padding:10px 12px;border-radius:9px;background:var(--theme-surface,#fafafa);border:1px solid var(--theme-border,#e4e4e7);font-size:11.5px;color:var(--theme-text-muted,#71717a);display:flex;align-items:center;gap:7px}
+.mh-disc-note svg{width:13px;height:13px;flex:0 0 auto}
+.mh-free-card{position:relative;overflow:hidden}
+.mh-free-card::before{content:'';position:absolute;left:0;top:0;bottom:0;width:2px;background:linear-gradient(180deg,#7dd3fc,#0284c7);opacity:.75}
+.mh-free-tag{font-size:9.5px;font-weight:800;letter-spacing:.06em;padding:2px 6px;border-radius:5px;background:linear-gradient(135deg,#0ea5e9,#0284c7);color:#fff;margin-left:6px;flex:0 0 auto}
+.mh-free-note{display:flex;align-items:flex-start;gap:7px;margin-top:9px;padding:9px 11px;border-radius:9px;background:var(--theme-surface,#fafafa);border:1px solid var(--theme-border,#e4e4e7);font-size:11.5px;line-height:1.45;color:var(--theme-text-muted,#71717a)}
+.mh-free-note svg{width:13px;height:13px;flex:0 0 auto;margin-top:1px;color:#0ea5e9}
 `;
   document.head.appendChild(s);
 }
@@ -159,6 +177,25 @@ let qPick: ((t: string) => void) | null = null, qOpenFull: (() => void) | null =
 const Q_IN = 0, Q_OUT = 70;
 let scanPid = '', scanQ = '', scanF: ModelFilter = 'all', scanBusy = false;
 let verifying = false;
+let discTimer: ReturnType<typeof setTimeout> | null = null;
+let discToken = 0;
+let discRows: DiscoveredCompany[] = [];
+let discBusy = false;
+
+/* ── FREE MODE ── */
+function storedProvider(): string {
+  try { return localStorage.getItem('asuum_selected_provider') || 'auto'; } catch { return 'auto'; }
+}
+function freeModeOn(): boolean {
+  if (storedProvider() === FREE_PROVIDER_ID) return true;
+  return savedIds.length === 0;
+}
+function setFreeMode(on: boolean): void {
+  try {
+    localStorage.setItem('asuum_selected_provider', on ? FREE_PROVIDER_ID : 'auto');
+    localStorage.setItem('asuum_selected_model', 'auto');
+  } catch { /* ignore */ }
+}
 
 /* ── QUICK POP ── */
 function ensureQuick(): HTMLElement {
@@ -171,7 +208,8 @@ function ensureQuick(): HTMLElement {
 }
 function syncQuickCounts(): void {
   if (!qEl) return;
-  const k = savedIds.length, l = getInstalledModels().length, map: Record<string, number> = { keys: k, local: l, active: k + l };
+  const k = savedIds.length, l = getInstalledModels().length;
+  const map: Record<string, number> = { keys: k, local: l, active: k + l + (freeModeOn() ? 1 : 0) };
   qa<HTMLElement>(qEl, '[data-quick-count]').forEach(n => { const v = map[n.getAttribute('data-quick-count') ?? ''] ?? 0; n.textContent = v > 99 ? '99+' : String(v); n.classList.toggle('zero', v === 0); });
 }
 function positionQuick(): void {
@@ -260,7 +298,7 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
   async function refreshSaved(): Promise<void> {
     try { savedIds = await getAllSavedProviders(); } catch { savedIds = []; }
     const pill = q<HTMLElement>(modal, '.mh-tab[data-tab="active"] .mh-tab-count');
-    if (pill) { const n = savedIds.length + getInstalledModels().length; pill.textContent = String(n); pill.classList.toggle('zero', n === 0); }
+    if (pill) { const n = savedIds.length + getInstalledModels().length + (freeModeOn() ? 1 : 0); pill.textContent = String(n); pill.classList.toggle('zero', n === 0); }
     syncQuickCounts();
   }
   function detach(): void { if (dlUnsub) { dlUnsub(); dlUnsub = null; } }
@@ -270,28 +308,138 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
     if (curTab === 'local' || curTab === 'active') dlUnsub = onDownloadsChange(() => { if (curTab === 'local') syncLocal(content); else syncConnected(content); void refreshSaved(); });
   }
 
+  /* ══ FREE CLOUD CARD ══ */
+  function freeCard(): string {
+    const on = freeModeOn();
+    const btnLabel = on ? 'Use my keys' : 'Use free mode';
+    const btnIcon = on ? I_KEY : I_SPARK;
+    const btnCls = on ? 'mh-btn-rm' : 'mh-btn-go';
+    return `<div class="mh-card mh-free-card${on ? ' mh-active-card' : ''}">
+      <div class="mh-logo">${domainMark('pollinations.ai', FREE_LABEL)}</div>
+      <div class="mh-info">
+        <p class="mh-name">${esc(FREE_LABEL)}<span class="mh-free-tag">FREE</span>${on ? '<span class="mh-prov-on">ACTIVE</span>' : ''}</p>
+        <p class="mh-desc">Chat instantly — no API key, no login, no sign-up. Your browser talks directly to the community cloud; Asuum runs no server in between.</p>
+        <div class="mh-meta-row">${chip(I_SPARK, 'No key')}${chip(I_SHIELD, 'Browser-direct')}${chip(I_GLOBE, 'Pollinations')}${chip(I_LOCK, 'Nothing stored')}</div>
+      </div>
+      <div class="mh-actions">
+        <button class="mh-btn ${btnCls} mh-free-toggle" type="button" data-free-on="${on ? '1' : '0'}">${btnIcon}<span>${btnLabel}</span></button>
+      </div>
+    </div>`;
+  }
+
+  function bindFree(root: Element): void {
+    qa<HTMLButtonElement>(root, '.mh-free-toggle').forEach(b => {
+      if (b.dataset.bound) return; b.dataset.bound = '1';
+      b.onclick = () => {
+        const on = b.getAttribute('data-free-on') === '1';
+        if (on && savedIds.length === 0) {
+          toast('Connect an API key or install a local model to switch', 'err');
+          return;
+        }
+        setFreeMode(!on);
+        toast(!on ? 'Free cloud active — chat without any key' : 'Switched to your connected keys', 'ok');
+        void refreshSaved().then(() => render());
+      };
+    });
+  }
+
   /* ══ UNIVERSE SEARCH ══ */
   function provCard(p: UniverseProvider): string {
     const on = p.registryId !== null && savedIds.includes(p.registryId), viaOR = !p.hasConsole;
     const free = p.freeCount > 0 ? `<span class="mh-prov-free">${I_SPARK}<span>${p.freeCount} free</span></span>` : '';
     return `<div class="mh-card mh-prov-card${on ? ' mh-active-card' : ''}"><div class="mh-logo">${markForUniverse(p)}</div><div class="mh-info"><p class="mh-name">${esc(p.name)}${p.directKey ? '<span class="mh-prov-direct">DIRECT KEY</span>' : ''}${on ? '<span class="mh-prov-on">CONNECTED</span>' : ''}</p><p class="mh-desc">${esc(p.topModels.join(' · '))}</p><div class="mh-meta-row">${chip(I_CPU, `${p.modelCount} models`)}${chip(I_HASH, contextLabel(p))}${chip(I_ACTIVITY, priceLabel(p))}${free}</div></div><div class="mh-actions"><a class="mh-btn ${viaOR ? 'mh-btn-rm' : 'mh-btn-go'}" href="${esc(p.keyUrl)}" target="_blank" rel="noopener noreferrer">${viaOR ? I_GLOBE : I_KEY}<span>${viaOR ? 'Via OpenRouter' : 'Get API Key'}</span></a></div></div>`;
   }
+
+  /* ══ DISCOVERED COMPANY CARD ══ */
+  function discCard(c: DiscoveredCompany): string {
+    const srcLabel = c.source === 'wikipedia' ? 'Wikipedia' : c.source === 'huggingface' ? 'Hugging Face' : 'Web';
+    return `<div class="mh-card mh-prov-card mh-disc-card">
+      <div class="mh-logo">${domainMark(c.domain, c.name, c.logo)}</div>
+      <div class="mh-info">
+        <p class="mh-name">${esc(c.name)}<span class="mh-disc-src">${esc(srcLabel)}</span></p>
+        <p class="mh-desc">${esc(c.description)}</p>
+        <div class="mh-meta-row">${chip(I_GLOBE, c.domain)}</div>
+      </div>
+      <div class="mh-actions mh-disc-actions">
+        <a class="mh-btn mh-btn-rm" href="${esc(c.website)}" target="_blank" rel="noopener noreferrer">${I_EXTERNAL}<span>Website</span></a>
+        <a class="mh-btn mh-btn-rm" href="${esc(apiKeySearchUrl(c.name))}" target="_blank" rel="noopener noreferrer">${I_KEY}<span>Find key</span></a>
+        <button class="mh-btn mh-btn-go mh-disc-connect" type="button" data-disc-domain="${esc(c.domain)}" data-disc-name="${esc(c.name)}">${I_LINK_OFF}<span>Connect</span></button>
+      </div>
+    </div>`;
+  }
+
+  function paintDiscovery(): void {
+    const root = contentRef; if (!root) return;
+    const box = q<HTMLElement>(root, '#mhWebDisc'); if (!box) return;
+    const term = uniQuery.trim();
+    if (term.length < 2) { box.innerHTML = ''; return; }
+    if (discBusy && !discRows.length) {
+      box.innerHTML = `<div class="mh-disc-head">${I_GLOBE}<span>Discovering from the web</span><span class="ln"></span></div><div class="mh-disc-note"><span class="mh-spinner"></span><span>Searching Wikipedia, Wikidata and Hugging Face for “${esc(term)}”…</span></div>`;
+      return;
+    }
+    if (!discRows.length) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="mh-disc-head">${I_GLOBE}<span>Discovered from the web</span><span class="ln"></span><span>${discRows.length}</span></div>`
+      + `<div class="mh-cards-grid">${discRows.map(discCard).join('')}</div>`;
+    wireProviderLogos(box);
+    bindDiscConnect(box);
+  }
+
+  function bindDiscConnect(box: HTMLElement): void {
+    qa<HTMLButtonElement>(box, '.mh-disc-connect').forEach(b => {
+      if (b.dataset.bound) return; b.dataset.bound = '1';
+      b.onclick = () => {
+        const domain = b.getAttribute('data-disc-domain') ?? '';
+        const name = b.getAttribute('data-disc-name') ?? '';
+        if (!domain) return;
+        learnDomain(name, domain);
+        const seed = q<HTMLInputElement>(contentRef ?? document, '#mhSeedInput');
+        const wrap = q<HTMLElement>(contentRef ?? document, '#mhSeedWrap');
+        const keyI = q<HTMLInputElement>(contentRef ?? document, '#universalKeyInput');
+        if (wrap) wrap.classList.add('show');
+        if (seed) { seed.value = domain; seed.dispatchEvent(new Event('input')); }
+        if (keyI) { keyI.focus(); keyI.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+        toast(`Paste your ${name} API key above`, 'ok');
+      };
+    });
+  }
+
+  function scheduleDiscovery(): void {
+    if (discTimer) { clearTimeout(discTimer); discTimer = null; }
+    const term = uniQuery.trim();
+    if (term.length < 2) { discRows = []; discBusy = false; paintDiscovery(); return; }
+    discBusy = true; paintDiscovery();
+    const my = ++discToken;
+    discTimer = setTimeout(async () => {
+      discTimer = null;
+      try {
+        const rows = await discoverCompanies(term);
+        if (my !== discToken) return;
+        discRows = rows;
+      } catch { if (my === discToken) discRows = []; }
+      finally { if (my === discToken) { discBusy = false; paintDiscovery(); } }
+    }, 420);
+  }
+
   function paintProviders(): void {
     const root = contentRef; if (!root) return;
     const grid = q<HTMLElement>(root, '#mhProvGrid'), stat = q<HTMLElement>(root, '#mhProvStat'), meta = q<HTMLElement>(root, '#mhProvMeta');
     if (!grid) return;
-    if (uniLoading && !uniList.length) { grid.innerHTML = `<div class="mh-prov-loading"><span class="mh-spinner"></span><span>Discovering providers…</span></div>`; if (stat) stat.textContent = 'Syncing'; return; }
-    if (!uniList.length) { grid.innerHTML = `<div class="mh-search-empty">Could not reach provider index.</div>`; if (stat) stat.textContent = 'Offline'; return; }
+    if (uniLoading && !uniList.length) { grid.innerHTML = `<div class="mh-prov-loading"><span class="mh-spinner"></span><span>Discovering providers…</span></div>`; if (stat) stat.textContent = 'Syncing'; paintDiscovery(); return; }
+    if (!uniList.length) { grid.innerHTML = `<div class="mh-search-empty">Local index offline — web discovery below.</div>`; if (stat) stat.textContent = 'Offline'; paintDiscovery(); return; }
     const list = searchUniverseProviders(uniQuery, uniList, uniFilter);
     if (meta) meta.textContent = `${list.length} / ${uniList.length}`; if (stat) stat.textContent = ago(providerCacheAge());
-    grid.innerHTML = list.length ? list.map(provCard).join('') : `<div class="mh-search-empty">No match for "${esc(uniQuery)}".</div>`;
+    grid.innerHTML = list.length ? list.map(provCard).join('') : `<div class="mh-search-empty">No local match for "${esc(uniQuery)}" — searching the web…</div>`;
     wireProviderLogos(grid);
+    paintDiscovery();
   }
   async function ensureUniverse(force = false): Promise<void> { if (uniLoading) return; uniLoading = true; uniTried = true; paintProviders(); try { uniList = await loadUniverseProviders(force); } finally { uniLoading = false; paintProviders(); } }
 
-  /* ══ API KEYS TAB — MAGIC CONNECT ══ */
+  /* ══ API KEYS TAB ══ */
   function buildKeys(): string {
     const total = Object.keys(PROVIDER_REGISTRY).length;
+    const freeHint = freeModeOn()
+      ? `<div class="mh-free-note">${I_SPARK}<span><strong>Free cloud is active.</strong> You can chat right now without any key. Paste a key below whenever you want deeper, private, faster answers.</span></div>`
+      : '';
     return `<div class="mh-paste-section">
       <div class="mh-paste-head"><span class="mh-paste-ico">${I_KEY}</span><div class="mh-paste-txt"><h3>Paste any API key</h3><p>Provider, endpoint and name are found automatically · ${total} known instantly.</p></div></div>
       <div class="mh-paste-row">
@@ -304,9 +452,12 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
         <div class="mh-seed-hint">Optional. Asuum can also identify the provider from the key itself.</div>
       </div>
       <div class="mh-magic-note">${I_SHIELD}<span>Key is verified before saving and encrypted on this device only.</span></div>
+      ${freeHint}
     </div>
-    <div class="mh-prov-head"><span class="mh-providers-label">${I_GLOBE}<span>Universe Provider Search</span></span><span class="mh-section-line"></span><span class="mh-prov-sync" id="mhProvStat">—</span><button class="mh-prov-refresh" type="button" id="mhProvRefresh" title="Refresh providers and logos">${I_REFRESH}</button></div>
-    <div class="mh-search-section mh-prov-search"><div class="mh-search-wrap"><span class="mh-search-icon">${I_SEARCH}</span><input type="text" id="mhProvSearch" class="mh-search-input" placeholder="Search providers — claude, llama, qwen…" autocomplete="off" spellcheck="false"><span class="mh-search-status" id="mhProvMeta"></span></div><div class="mh-prov-filters" role="group"><button class="mh-prov-chip${uniFilter === 'all' ? ' on' : ''}" type="button" data-prov-filter="all">All</button><button class="mh-prov-chip${uniFilter === 'direct' ? ' on' : ''}" type="button" data-prov-filter="direct">${I_KEY}<span>Direct key</span></button><button class="mh-prov-chip${uniFilter === 'free' ? ' on' : ''}" type="button" data-prov-filter="free">${I_SPARK}<span>Free models</span></button></div><div class="mh-cards-grid mh-prov-grid" id="mhProvGrid"></div></div>`;
+    ${head('No key? Start instantly', '<span class="mh-section-meta">1</span>')}
+    <div class="mh-cards-grid">${freeCard()}</div>
+    <div class="mh-prov-head"><span class="mh-providers-label">${I_GLOBE}<span>Universal Search — any company</span></span><span class="mh-section-line"></span><span class="mh-prov-sync" id="mhProvStat">—</span><button class="mh-prov-refresh" type="button" id="mhProvRefresh" title="Refresh index, logos and web cache">${I_REFRESH}</button></div>
+    <div class="mh-search-section mh-prov-search"><div class="mh-search-wrap"><span class="mh-search-icon">${I_SEARCH}</span><input type="text" id="mhProvSearch" class="mh-search-input" placeholder="Search any company or model — mistral, reka, ibm, qwen…" autocomplete="off" spellcheck="false"><span class="mh-search-status" id="mhProvMeta"></span></div><div class="mh-prov-filters" role="group"><button class="mh-prov-chip${uniFilter === 'all' ? ' on' : ''}" type="button" data-prov-filter="all">All</button><button class="mh-prov-chip${uniFilter === 'direct' ? ' on' : ''}" type="button" data-prov-filter="direct">${I_KEY}<span>Direct key</span></button><button class="mh-prov-chip${uniFilter === 'free' ? ' on' : ''}" type="button" data-prov-filter="free">${I_SPARK}<span>Free models</span></button></div><div class="mh-cards-grid mh-prov-grid" id="mhProvGrid"></div><div id="mhWebDisc"></div></div>`;
   }
 
   /* ══ CONNECTED TAB ══ */
@@ -329,7 +480,8 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
     if (live.length) h += `<div class="mh-section-head" data-section="downloading"><span class="mh-providers-label">Downloading</span><span class="mh-section-line"></span><span class="mh-section-meta" data-dl-count>${live.length}</span></div><div class="mh-cards-grid" data-dl-grid>` + live.map(dlCard).join('') + '</div>';
     if (models.length) h += `<div class="mh-section-head mh-section-gap" data-section="installed"><span class="mh-providers-label">Installed</span><span class="mh-section-line"></span><span class="mh-section-meta" data-installed-count>${models.length}</span></div><div class="mh-cards-grid" data-installed-grid>` + models.map(m => instCard(m.id, m.name, m.sizeLabel)).join('') + '</div>';
     if (savedIds.length) h += head('API connections', `<span class="mh-section-meta">${savedIds.length}</span>`, 'mh-section-gap') + '<div class="mh-cards-grid">' + savedIds.map(connCard).join('') + '</div>';
-    return h || `<div class="mh-empty"><span class="mh-empty-ico">${I_SHIELD}</span><h3>Nothing connected yet</h3><p>Paste an API key or install a local model.</p></div>`;
+    h += head('Free cloud', '<span class="mh-section-meta">1</span>', h ? 'mh-section-gap' : '') + '<div class="mh-cards-grid">' + freeCard() + '</div>';
+    return h;
   }
 
   function syncConnected(root: HTMLElement): void {
@@ -451,6 +603,7 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
     bindRemove(root);
     bindScanButtons(root);
     bindRename(root);
+    bindFree(root);
   }
 
   /* ══ SCAN DETAILS MODAL ══ */
@@ -538,7 +691,6 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
       const key = inp.value.trim();
       if (key.length < 8) { btn.disabled = true; return; }
       if (found) { btn.disabled = savedIds.includes(found.id); return; }
-      /* Unknown key bhi connect ho sakta hai — key-driven identification */
       btn.disabled = false;
     };
 
@@ -653,6 +805,8 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
             try { localStorage.setItem('asuum_custom_' + pid, JSON.stringify({ baseUrl: customBase, displayName: name })); } catch { /* quota */ }
           }
           await saveApiKey(pid, key);
+          /* Real key aa gayi → free mode off, user ka provider use ho */
+          setFreeMode(false);
           await refreshSaved();
 
           if (probe.verdict === 'valid') {
@@ -684,22 +838,26 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
       };
     }
 
-    /* ── UNIVERSE SEARCH ── */
+    /* ── UNIVERSAL SEARCH ── */
     const ps = q<HTMLInputElement>(root, '#mhProvSearch');
     if (ps) {
       ps.value = uniQuery;
-      ps.oninput = () => { uniQuery = ps.value; paintProviders(); };
+      ps.oninput = () => { uniQuery = ps.value; paintProviders(); scheduleDiscovery(); };
       qa<HTMLButtonElement>(root, '[data-prov-filter]').forEach(b => b.onclick = () => { uniFilter = (b.getAttribute('data-prov-filter') ?? 'all') as ProviderFilter; qa<HTMLButtonElement>(root, '[data-prov-filter]').forEach(x => x.classList.toggle('on', x === b)); paintProviders(); });
       const rf = q<HTMLButtonElement>(root, '#mhProvRefresh');
       if (rf) rf.onclick = async () => {
         rf.disabled = true;
+        clearDiscoveryCache();
+        discRows = []; discToken++;
         refreshProviderLogos();
         await ensureUniverse(true);
         if (contentRef) { contentRef.innerHTML = buildKeys(); bind(contentRef); }
+        scheduleDiscovery();
         rf.disabled = false;
-        toast(uniList.length ? `${uniList.length} providers · logos refreshed` : 'Offline?', uniList.length ? 'ok' : 'err');
+        toast(uniList.length ? `${uniList.length} providers · caches refreshed` : 'Offline?', uniList.length ? 'ok' : 'err');
       };
       paintProviders();
+      if (uniQuery.trim().length >= 2) scheduleDiscovery();
       if (!uniTried) void ensureUniverse();
     }
 
@@ -710,7 +868,9 @@ function setup(overlay: HTMLElement, modal: HTMLElement, content: HTMLElement, o
       try {
         await deleteApiKey(id); clearScan(id); clearProviderLabel(id);
         if (id.startsWith('custom_')) { try { localStorage.removeItem('asuum_custom_' + id); } catch { /* ignore */ } }
-        await refreshSaved(); toast(name + ' disconnected', 'err'); render();
+        await refreshSaved();
+        if (savedIds.length === 0) setFreeMode(true);
+        toast(name + ' disconnected', 'err'); render();
       } catch { toast('Failed', 'err'); }
     });
 

@@ -1,25 +1,26 @@
 /**
- * provider-logo.ts — UNIVERSAL LOGO HUNTER v11.1
+ * provider-logo.ts — FAST NATIVE LOGO LOADER v13
  * --------------------------------------------------------------------------
- * FIX: startHunt() mein `best` closure-narrowing issue solve kiya.
- *      Ab local variable + explicit Hit type → src/dark pe koi TS error nahi.
- * NAYA: multi-aggregator index (OpenRouter + Together + HuggingFace) se
- *       real icon URLs pehle try hote hain — sabse accurate source.
- * NAYA: HF org avatar endpoint har org ke liye try hota hai.
- * probe() mein img.src reset nahi (wo load cancel karta tha).
- * Dark-logo detection → tile auto white/dark. Black box gone.
- * Model-family aliases: granite→ibm.com, qwen→qwen.ai, claude→anthropic.com
+ * ROOT FIX: crossOrigin='anonymous' hataya. Favicon services CORS headers
+ * nahi bhejte, isliye wo saari images fail ho rahi thi. Ab normal <img>
+ * load hota hai — jo hamesha kaam karta hai.
+ *
+ * SPEED: src markup mein hi set → browser parse ke waqt hi load shuru.
+ * Koi JS probe nahi, koi canvas nahi, koi batch-loop nahi.
+ * Sirf 3 domains × 3 sources. Error pe agla source (~150ms).
+ * Globe reject: naturalWidth < 20 (Google ka fallback globe 16px hai).
+ * Cache: jeeta hua URL 30 din → dobara instant.
  * LOADER: Asuum 5-lines ocean wave.
  */
 import { PROVIDER_REGISTRY, resolveProvider } from './providers';
-import { ensureIndex, lookupSync, lookup, hfAvatar, clearIndex } from './logo-index';
+import { lookupSync, hfAvatar, ensureIndex, indexedDomains, registerDomain, clearIndex } from './logo-index';
+import { learnedDomains, learnDomain, resolveOfficialDomain } from './web-discovery';
 
-const CACHE_KEY = 'asuum_logo_v11';
+const CACHE_KEY = 'asuum_logo_v13';
 const TTL_OK = 30 * 24 * 60 * 60 * 1000;
-const TTL_FAIL = 10 * 60 * 1000;
-const FIRST_TIMEOUT = 1600;
-const NEXT_TIMEOUT = 3000;
-const BATCH = 4;
+const TTL_FAIL = 15 * 60 * 1000;
+const MIN_PX = 20;
+const MAX_DOMAINS = 3;
 
 const ALIASES: Record<string, string> = {
   zai: 'z.ai', zhipu: 'z.ai', glm: 'z.ai', chatglm: 'z.ai',
@@ -89,7 +90,7 @@ const ALIASES: Record<string, string> = {
   venice: 'venice.ai', infermatic: 'infermatic.ai',
   chutes: 'chutes.ai', deepinfra: 'deepinfra.com',
   featherless: 'featherless.ai', kluster: 'kluster.ai',
-  openrouter: 'openrouter.ai',
+  openrouter: 'openrouter.ai', lmsys: 'lmsys.org', vicuna: 'lmsys.org',
 };
 
 const BLUE_ARROW = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjM2I4MmY2IiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTEyIDE5VjUiLz48cGF0aCBkPSJNNSAxMmw3LTcgNyA3Ii8+PC9zdmc+';
@@ -106,14 +107,15 @@ const ASUUM_OCEAN = `<svg class="pv-ocean" viewBox="0 0 66 36" aria-hidden="true
 <rect class="pv-ob pv-ob5" x="60" y="0" width="6" height="36" rx="3"/>
 </g></svg>`;
 
-interface Entry { url: string | null; at: number; done?: boolean; dark?: boolean }
-type Cache = Record<string, Entry>;
-let cache: Cache | null = null;
+/* ══════════ cache ══════════ */
+interface Entry { url: string | null; at: number }
+let cache: Record<string, Entry> | null = null;
 let modalOpen = false;
 
-function load(): Cache {
+function load(): Record<string, Entry> {
   if (cache) return cache;
-  try { cache = JSON.parse(localStorage.getItem(CACHE_KEY) ?? '{}') as Cache; } catch { cache = {}; }
+  try { cache = JSON.parse(localStorage.getItem(CACHE_KEY) ?? '{}') as Record<string, Entry>; }
+  catch { cache = {}; }
   return cache!;
 }
 function flush(): void { try { localStorage.setItem(CACHE_KEY, JSON.stringify(load())); } catch { /* quota */ } }
@@ -123,12 +125,12 @@ function cached(sig: string): Entry | null {
   if (Date.now() - e.at > (e.url ? TTL_OK : TTL_FAIL)) return null;
   return e;
 }
-function store(sig: string, url: string | null, done: boolean, dark = false): void {
-  load()[sig] = { url, at: Date.now(), done, dark };
+function store(sig: string, url: string | null): void {
+  load()[sig] = { url, at: Date.now() };
   flush();
 }
 
-/* ══════════ domain derivation ══════════ */
+/* ══════════ domain helpers ══════════ */
 const STRIP = /^(api|console|docs|platform|app|cloud|build|studio|dashboard|integrate|www|chat|my|portal|developer|developers|inference|openai|router|gateway|cdn|assets|images)\./i;
 
 export function rootDomain(rawUrl: string): string | null {
@@ -144,6 +146,9 @@ export function rootDomain(rawUrl: string): string | null {
 }
 
 function norm(t: string): string { return t.toLowerCase().replace(/[^a-z0-9]/g, ''); }
+function tokensOf(s: string): string[] {
+  return s.toLowerCase().split(/[\s\-_/.:0-9]+/).filter(w => w.length >= 2);
+}
 
 function aliasFor(token: string): string | null {
   const c = norm(token);
@@ -165,319 +170,193 @@ function customBase(pid: string): string {
   return '';
 }
 
-export interface LogoPlan { sig: string; domains: string[]; tokens: string[]; orgs: string[] }
-
-function tokensOf(s: string): string[] {
-  return s.toLowerCase().split(/[\s\-_/.:0-9]+/).filter(w => w.length >= 2);
+export interface LogoPlan {
+  sig: string; domains: string[]; tokens: string[]; orgs: string[]; label: string;
 }
 
-export function logoPlan(pid: string, name: string, hintUrl?: string): LogoPlan {
+function makePlan(pid: string, name: string, hintUrl?: string, extraDomain?: string): LogoPlan {
   const domains: string[] = [];
   const orgs: string[] = [];
   const tokens: string[] = [];
   const add = (d: string | null): void => { if (d && !domains.includes(d)) domains.push(d); };
-  const addOrg = (o: string): void => { const c = o.trim(); if (c && c.length >= 2 && !orgs.includes(c)) orgs.push(c); };
+  const addOrg = (o: string): void => { const c = o.trim(); if (c.length >= 2 && !orgs.includes(c)) orgs.push(c); };
   const addTok = (t: string): void => { const c = norm(t); if (c.length >= 2 && !tokens.includes(c)) tokens.push(c); };
 
   addTok(name);
-  for (const w of tokensOf(name)) { addTok(w); add(aliasFor(w)); }
-  add(aliasFor(name));
+  for (const w of tokensOf(name)) addTok(w);
 
+  if (extraDomain) add(extraDomain);
+
+  /* learned + indexed official domains — most accurate */
+  for (const d of learnedDomains([name, ...tokensOf(name), pid])) add(d);
+  for (const d of indexedDomains([name, ...tokensOf(name), pid])) add(d);
+
+  /* registry / custom / hint */
   add(rootDomain(PROVIDER_REGISTRY[pid]?.baseUrl ?? ''));
   add(rootDomain(resolveProvider(pid)?.baseUrl ?? ''));
   add(rootDomain(customBase(pid)));
   if (hintUrl && !/openrouter\.ai/i.test(hintUrl)) add(rootDomain(hintUrl));
 
+  /* aliases */
+  for (const w of tokensOf(name)) add(aliasFor(w));
+  add(aliasFor(name));
+
   const org = pid.split('/')[0] ?? pid;
   addOrg(org); addTok(org);
   add(aliasFor(org));
   for (const w of tokensOf(org)) { addTok(w); add(aliasFor(w)); }
-  if (pid.includes('/')) {
-    const rest = pid.split('/').slice(1).join('');
-    addTok(rest);
-    for (const w of tokensOf(rest)) addTok(w);
-  }
 
+  /* slug guesses — last */
   const slug = norm(org);
-  if (slug.length > 2) for (const t of ['com', 'ai', 'io', 'co', 'net', 'org', 'dev', 'xyz', 'tech']) add(`${slug}.${t}`);
-  const ns = norm(name);
-  if (ns.length > 2 && ns !== slug) for (const t of ['com', 'ai', 'io']) add(`${ns}.${t}`);
+  if (slug.length > 2) for (const t of ['com', 'ai', 'io']) add(`${slug}.${t}`);
 
-  return { sig: domains.length ? domains.join('|') : `mono:${pid}`, domains, tokens, orgs };
+  return {
+    sig: domains.slice(0, MAX_DOMAINS).join('|') || `mono:${pid}`,
+    domains: domains.slice(0, MAX_DOMAINS),
+    tokens, orgs, label: name,
+  };
+}
+
+export function logoPlan(pid: string, name: string, hintUrl?: string): LogoPlan {
+  return makePlan(pid, name, hintUrl);
 }
 
 export function localModelLogoPlan(modelId: string, modelName: string, modelUrl?: string): LogoPlan {
-  const domains: string[] = [];
-  const orgs: string[] = [];
-  const tokens: string[] = [];
-  const add = (d: string | null): void => { if (d && !domains.includes(d)) domains.push(d); };
-  const addOrg = (o: string): void => { const c = o.trim(); if (c && c.length >= 2 && !orgs.includes(c)) orgs.push(c); };
-  const addTok = (t: string): void => { const c = norm(t); if (c.length >= 2 && !tokens.includes(c)) tokens.push(c); };
-
-  addTok(modelName);
-  for (const w of tokensOf(modelName)) { addTok(w); add(aliasFor(w)); }
-  add(aliasFor(modelName));
-
+  const p = makePlan(modelId, modelName, modelUrl);
   if (modelUrl) {
     try {
       const u = new URL(modelUrl);
       if (/huggingface\.co/i.test(u.hostname)) {
         const parts = u.pathname.split('/').filter(Boolean);
-        if (parts[0]) {
-          addOrg(parts[0]); addTok(parts[0]); add(aliasFor(parts[0]));
-          for (const w of tokensOf(parts[0])) { addTok(w); add(aliasFor(w)); }
-        }
-        if (parts[1]) { addTok(parts[1]); for (const w of tokensOf(parts[1])) { addTok(w); add(aliasFor(w)); } }
-      } else add(rootDomain(modelUrl));
+        if (parts[0] && !p.orgs.includes(parts[0])) p.orgs.unshift(parts[0]);
+      }
     } catch { /* ignore */ }
   }
-  if (modelId.includes('/')) {
-    const org = modelId.split('/')[0];
-    addOrg(org); addTok(org); add(aliasFor(org));
-    for (const w of tokensOf(org)) { addTok(w); add(aliasFor(w)); }
-    const rest = modelId.split('/').slice(1).join(' ');
-    addTok(modelId.replace(/\//g, ''));
-    for (const w of tokensOf(rest)) { addTok(w); add(aliasFor(w)); }
-  } else addTok(modelId);
-
-  add('huggingface.co');
-  return { sig: `local:${domains.join('|')}:${orgs.join(',')}`, domains, tokens, orgs };
+  if (!p.domains.includes('huggingface.co')) p.domains.push('huggingface.co');
+  p.sig = 'local:' + p.sig;
+  return p;
 }
 
-/* ══════════ sources ══════════ */
-interface Src { url: string; min: number; kind: string }
+export function domainPlan(domain: string, name: string): LogoPlan {
+  const d = rootDomain(domain) ?? domain;
+  learnDomain(name, d);
+  registerDomain(name, d);
+  const p = makePlan(name, name, undefined, d);
+  p.sig = 'web:' + d + '|' + norm(name);
+  return p;
+}
 
-function sourcesFor(d: string): Src[] {
+/* ══════════ source list — chhota aur tez ══════════ */
+function sourcesFor(d: string): string[] {
   const e = encodeURIComponent(d);
   return [
-    { url: `https://logo.clearbit.com/${d}?size=128&format=png`, min: 32, kind: 'clearbit' },
-    { url: `https://www.google.com/s2/favicons?domain=${e}&sz=128`, min: 32, kind: 'google' },
-    { url: `https://${d}/apple-touch-icon.png`, min: 40, kind: 'apple' },
-    { url: `https://${d}/apple-touch-icon-precomposed.png`, min: 40, kind: 'apple' },
-    { url: `https://icons.duckduckgo.com/ip3/${d}.ico`, min: 20, kind: 'ddg' },
-    { url: `https://unavatar.io/${d}?fallback=false`, min: 32, kind: 'unavatar' },
-    { url: `https://favicon.im/${d}?larger=true`, min: 24, kind: 'faviconim' },
-    { url: `https://api.faviconkit.com/${d}/144`, min: 32, kind: 'faviconkit' },
-    { url: `https://${d}/favicon.ico`, min: 16, kind: 'direct' },
+    `https://www.google.com/s2/favicons?domain=${e}&sz=128`,
+    `https://icons.duckduckgo.com/ip3/${d}.ico`,
+    `https://${d}/apple-touch-icon.png`,
   ];
 }
 
-function buildChain(plan: LogoPlan, icon: string | null): Src[] {
-  const out: Src[] = [];
+function buildSources(plan: LogoPlan, icon: string | null): string[] {
+  const out: string[] = [];
   const seen = new Set<string>();
-  const push = (s: Src): void => { if (s.url && !seen.has(s.url)) { seen.add(s.url); out.push(s); } };
+  const push = (u: string | null): void => { if (u && !seen.has(u)) { seen.add(u); out.push(u); } };
 
-  /* 0. Explicit icon from universe payload */
-  if (icon) push({ url: icon, min: 20, kind: 'explicit' });
-
-  /* 1. Aggregator index — sync hit (instant, most accurate) */
+  push(icon);
   const idx = lookupSync(plan.tokens);
-  if (idx) push({ url: idx.url, min: 20, kind: 'index' });
-
-  /* 2. HF org avatars — deterministic, real org logos */
-  for (const o of plan.orgs) {
-    const av = hfAvatar(o);
-    if (av) push({ url: av, min: 24, kind: 'hfavatar' });
-  }
-
-  /* 3. Domain hunt round-robin */
-  const per = plan.domains.map(sourcesFor);
-  const depth = per[0]?.length ?? 0;
-  for (let rank = 0; rank < depth; rank++) for (const list of per) { const s = list[rank]; if (s) push(s); }
-  return out;
+  if (idx) push(idx.url);
+  for (const o of plan.orgs) push(hfAvatar(o));
+  for (const d of plan.domains) for (const u of sourcesFor(d)) push(u);
+  return out.slice(0, 12);
 }
 
-/* ══════════ probe ══════════ */
-interface Hit { src: Src; dark: boolean }
+/* ══════════ delegated load / error ══════════ */
+let wired = false;
 
-function looksGeneric(w: number, h: number, kind: string): boolean {
-  if (kind === 'explicit' || kind === 'index' || kind === 'apple' || kind === 'clearbit' || kind === 'hfavatar') return false;
-  if (w === h && (w === 16 || w === 32) && (kind === 'google' || kind === 'ddg' || kind === 'faviconim')) return true;
-  return false;
+function hostOf(img: HTMLImageElement): HTMLElement | null {
+  return img.closest('.pv-mark');
+}
+function imgOf(host: HTMLElement): HTMLImageElement | null {
+  return host.querySelector<HTMLImageElement>('.pv-img');
+}
+function list(host: HTMLElement): string[] {
+  return (host.getAttribute('data-pv-srcs') ?? '').split(' ').filter(Boolean);
 }
 
-function isDarkImage(img: HTMLImageElement): boolean {
-  try {
-    const c = document.createElement('canvas');
-    const S = 24;
-    c.width = S; c.height = S;
-    const ctx = c.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return false;
-    ctx.drawImage(img, 0, 0, S, S);
-    const d = ctx.getImageData(0, 0, S, S).data;
-    let sum = 0, n = 0;
-    for (let i = 0; i < d.length; i += 4) {
-      const a = d[i + 3];
-      if (a < 40) continue;
-      sum += (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114);
-      n++;
-    }
-    if (!n) return false;
-    return (sum / n) > 170;
-  } catch { return false; }
-}
-
-function probe(s: Src, timeout: number): Promise<Hit | null> {
-  return new Promise(resolve => {
-    const img = new Image();
-    let settled = false;
-    const finish = (v: Hit | null): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      img.onload = null;
-      img.onerror = null;
-      resolve(v);
-    };
-    const timer = setTimeout(() => finish(null), timeout);
-    img.referrerPolicy = 'no-referrer';
-    img.decoding = 'async';
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      const w = img.naturalWidth, h = img.naturalHeight;
-      if (w < s.min || h < Math.min(s.min, 16) || looksGeneric(w, h, s.kind)) { finish(null); return; }
-      finish({ src: s, dark: isDarkImage(img) });
-    };
-    img.onerror = () => {
-      if (img.crossOrigin) {
-        const retry = new Image();
-        let done2 = false;
-        const fin2 = (v: Hit | null): void => { if (done2) return; done2 = true; clearTimeout(timer); finish(v); };
-        retry.referrerPolicy = 'no-referrer';
-        retry.decoding = 'async';
-        retry.onload = () => {
-          const w = retry.naturalWidth, h = retry.naturalHeight;
-          if (w < s.min || h < Math.min(s.min, 16) || looksGeneric(w, h, s.kind)) { fin2(null); return; }
-          fin2({ src: s, dark: false });
-        };
-        retry.onerror = () => fin2(null);
-        retry.src = s.url;
-        return;
-      }
-      finish(null);
-    };
-    img.src = s.url;
-  });
-}
-
-/* ══════════ hunt ══════════ */
-interface Hunt { first: Promise<Hit | null>; full: Promise<Hit | null> }
-const hunts = new Map<string, Hunt>();
-const listeners = new Map<string, Set<(h: Hit | null) => void>>();
-
-function notify(sig: string, h: Hit | null): void {
-  listeners.get(sig)?.forEach(fn => { try { fn(h); } catch { /* ignore */ } });
-}
-function subscribe(sig: string, fn: (h: Hit | null) => void): () => void {
-  let set = listeners.get(sig);
-  if (!set) { set = new Set(); listeners.set(sig, set); }
-  set.add(fn);
-  return () => { set?.delete(fn); if (set && !set.size) listeners.delete(sig); };
-}
-
-const RANK: Record<string, number> = {
-  explicit: 0, index: 0, hfavatar: 1, clearbit: 2, apple: 3,
-  google: 4, unavatar: 5, ddg: 6, faviconim: 7, faviconkit: 8, direct: 9,
-};
-
-function rankOf(h: Hit): number { return RANK[h.src.kind] ?? 9; }
-
-function startHunt(sig: string, chain: Src[], plan: LogoPlan): Hunt {
-  let firstRes: (h: Hit | null) => void = () => {};
-  const first = new Promise<Hit | null>(r => { firstRes = r; });
-  let fired = false;
-  const emit = (h: Hit | null): void => { if (!fired) { fired = true; firstRes(h); } };
-
-  const full = (async (): Promise<Hit | null> => {
-    /* ⚡ FIX: best sirf isi scope mein rehta hai — koi closure assignment nahi.
-       Isse TS narrowing sahi kaam karti hai aur .src / .src pe error nahi aata. */
-    let best: Hit | null = null;
-
-    for (let i = 0; i < chain.length; i += BATCH) {
-      const batch = chain.slice(i, i + BATCH);
-      const results = await Promise.all(batch.map(s => probe(s, i === 0 ? FIRST_TIMEOUT : NEXT_TIMEOUT)));
-      const hits = results.filter((r): r is Hit => r !== null);
-
-      if (hits.length) {
-        hits.sort((a, b) => rankOf(a) - rankOf(b));
-        const top: Hit = hits[0];
-        const current: Hit | null = best;
-        if (current === null || rankOf(top) < rankOf(current)) {
-          best = top;
-          store(sig, top.src.url, false, top.dark);
-          emit(top);
-          notify(sig, top);
-        }
-        const after: Hit | null = best;
-        if (after !== null && rankOf(after) <= 1) break;
-      }
-
-      /* Pehla batch fail → aggregator index ready hone ka wait karke retry */
-      if (i === 0 && best === null) {
-        const idx = await lookup(plan.tokens);
-        if (idx) {
-          const hit = await probe({ url: idx.url, min: 20, kind: 'index' }, NEXT_TIMEOUT);
-          if (hit) {
-            best = hit;
-            store(sig, hit.src.url, false, hit.dark);
-            emit(hit);
-            notify(sig, hit);
-            break;
-          }
-        }
-      }
-    }
-
-    const final: Hit | null = best;
-    if (final !== null) {
-      store(sig, final.src.url, true, final.dark);
-    } else {
-      store(sig, null, true, false);
-    }
-    emit(final);
-    notify(sig, final);
-    return final;
-  })();
-
-  return { first, full };
-}
-
-function hunt(sig: string, chain: Src[], plan: LogoPlan): Hunt {
-  const run = hunts.get(sig);
-  if (run) return run;
-  const h = startHunt(sig, chain, plan);
-  hunts.set(sig, h);
-  void h.full.finally(() => { hunts.delete(sig); });
-  return h;
-}
-
-/* ══════════ paint ══════════ */
-function paint(host: HTMLElement, url: string, name: string, dark: boolean): void {
-  const img = host.querySelector<HTMLImageElement>('.pv-img');
-  if (!img) return;
-  if (img.getAttribute('src') !== url) img.src = url;
+function succeed(host: HTMLElement, img: HTMLImageElement): void {
   host.classList.add('has-img');
-  host.classList.toggle('pv-dark-tile', dark);
   host.classList.remove('has-fallback', 'is-hunting');
   host.dataset.pvState = 'ready';
+  const url = img.currentSrc || img.src;
   host.setAttribute('data-pv-url', url);
-  host.onclick = (ev: MouseEvent) => { ev.stopPropagation(); openZoom(url, name, dark); };
+  const sig = host.getAttribute('data-pv-sig');
+  if (sig) store(sig, url);
+  const name = host.getAttribute('data-pv-name') ?? '';
+  host.onclick = (ev: MouseEvent) => { ev.stopPropagation(); openZoom(url, name); };
 }
-function paintFallback(host: HTMLElement): void {
-  host.classList.remove('has-img', 'is-hunting', 'pv-dark-tile');
+
+function fail(host: HTMLElement): void {
+  host.classList.remove('has-img', 'is-hunting');
   host.classList.add('has-fallback');
   host.dataset.pvState = 'fallback';
   host.onclick = null;
+  const sig = host.getAttribute('data-pv-sig');
+  if (sig) store(sig, null);
 }
-function paintHunting(host: HTMLElement): void {
-  host.classList.remove('has-img', 'has-fallback', 'pv-dark-tile');
-  host.classList.add('is-hunting');
-  host.dataset.pvState = 'hunting';
-  host.onclick = null;
+
+function advance(host: HTMLElement): void {
+  const img = imgOf(host);
+  if (!img) return;
+  const urls = list(host);
+  const i = Number(host.getAttribute('data-pv-i') ?? '0') + 1;
+  if (i < urls.length) {
+    host.setAttribute('data-pv-i', String(i));
+    img.src = urls[i];
+    return;
+  }
+  /* sab sources khatam → ek baar web se official domain dhoondo */
+  if (host.dataset.pvWebTried === '1') { fail(host); return; }
+  host.dataset.pvWebTried = '1';
+  const label = host.getAttribute('data-pv-name') ?? '';
+  void resolveOfficialDomain(label).then(d => {
+    if (!host.isConnected || !d) { fail(host); return; }
+    const known = list(host);
+    if (known.some(u => u.includes(d))) { fail(host); return; }
+    learnDomain(label, d);
+    registerDomain(label, d);
+    const extra = sourcesFor(d);
+    host.setAttribute('data-pv-srcs', [...known, ...extra].join(' '));
+    host.setAttribute('data-pv-i', String(known.length));
+    img.src = extra[0];
+  }).catch(() => fail(host));
+}
+
+function onLoad(ev: Event): void {
+  const img = ev.target as HTMLImageElement | null;
+  if (!img || !img.classList?.contains('pv-img')) return;
+  const host = hostOf(img);
+  if (!host || host.dataset.pvState === 'ready') return;
+  /* Google ka fallback globe 16px hota hai — reject */
+  if (img.naturalWidth >= MIN_PX && img.naturalHeight >= MIN_PX) succeed(host, img);
+  else advance(host);
+}
+
+function onError(ev: Event): void {
+  const img = ev.target as HTMLImageElement | null;
+  if (!img || !img.classList?.contains('pv-img')) return;
+  const host = hostOf(img);
+  if (!host || host.dataset.pvState === 'ready') return;
+  advance(host);
+}
+
+function delegate(): void {
+  if (wired) return;
+  wired = true;
+  document.addEventListener('load', onLoad, true);
+  document.addEventListener('error', onError, true);
 }
 
 /* ══════════ zoom ══════════ */
-function openZoom(url: string, name: string, dark: boolean): void {
+function openZoom(url: string, name: string): void {
   if (modalOpen || !url) return;
   modalOpen = true;
   const ov = document.createElement('div');
@@ -486,7 +365,7 @@ function openZoom(url: string, name: string, dark: boolean): void {
   box.style.cssText = 'position:relative;max-width:90vw;max-height:90vh;display:flex;flex-direction:column;align-items:center';
   const im = document.createElement('img');
   im.src = url; im.alt = name; im.referrerPolicy = 'no-referrer';
-  im.style.cssText = `max-width:min(400px,84vw);max-height:68vh;object-fit:contain;border-radius:22px;background:${dark ? '#0b0b0f' : '#fff'};padding:28px;box-shadow:0 30px 70px rgba(0,0,0,.65);transform:scale(.9);opacity:0;transition:all .32s cubic-bezier(.34,1.56,.64,1)`;
+  im.style.cssText = 'max-width:min(400px,84vw);max-height:68vh;object-fit:contain;border-radius:22px;background:#fff;padding:28px;box-shadow:0 30px 70px rgba(0,0,0,.65);transform:scale(.9);opacity:0;transition:all .32s cubic-bezier(.34,1.56,.64,1)';
   const lb = document.createElement('div');
   lb.textContent = name;
   lb.style.cssText = 'margin-top:20px;color:#fff;font-family:Inter,system-ui,sans-serif;font-size:1.1rem;font-weight:600;opacity:0;transform:translateY(10px);transition:all .3s ease .1s;text-align:center';
@@ -518,24 +397,32 @@ function esc(s: string): string { return s.replace(/&/g, '&amp;').replace(/</g, 
 const PLANS = new Map<string, LogoPlan>();
 
 function markFromPlan(plan: LogoPlan, name: string, icon: string | null): string {
+  PLANS.set(plan.sig, plan);
   const hue = hueOf(plan.sig);
   const c = cached(plan.sig);
-  const ready = !!(c?.url);
-  const dead = !!(c && !c.url && c.done);
-  const dark = !!c?.dark;
-  const cls = ready ? ` has-img${dark ? ' pv-dark-tile' : ''}` : dead ? ' has-fallback' : ' is-hunting';
-  const state = ready ? 'ready' : dead ? 'fallback' : 'hunting';
-  const chain = ready || dead ? [] : buildChain(plan, icon);
-  PLANS.set(plan.sig, plan);
+
+  if (c?.url) {
+    return `<span class="pv-mark has-img" data-pv-mark data-pv-state="ready"`
+      + ` data-pv-sig="${esc(plan.sig)}" data-pv-name="${esc(name)}"`
+      + ` data-pv-srcs="${esc(c.url)}" data-pv-i="0" data-pv-url="${esc(c.url)}"`
+      + ` style="--pv-h:${hue}">`
+      + ASUUM_OCEAN
+      + `<img class="pv-fallback-icon" src="${BLUE_ARROW}" alt="" aria-hidden="true"/>`
+      + `<img class="pv-img" alt="" referrerpolicy="no-referrer" decoding="async" src="${esc(c.url)}">`
+      + `</span>`;
+  }
+
+  const urls = c ? [] : buildSources(plan, icon);
+  const state = urls.length ? 'hunting' : 'fallback';
+  const cls = urls.length ? ' is-hunting' : ' has-fallback';
 
   return `<span class="pv-mark${cls}" data-pv-mark data-pv-state="${state}"`
     + ` data-pv-sig="${esc(plan.sig)}" data-pv-name="${esc(name)}"`
-    + ` data-pv-chain="${esc(chain.map(s => `${s.url}|${s.min}|${s.kind}`).join(' '))}"`
-    + (ready ? ` data-pv-url="${esc(c!.url!)}"` : '')
+    + ` data-pv-srcs="${esc(urls.join(' '))}" data-pv-i="0"`
     + ` style="--pv-h:${hue}">`
     + ASUUM_OCEAN
     + `<img class="pv-fallback-icon" src="${BLUE_ARROW}" alt="" aria-hidden="true"/>`
-    + `<img class="pv-img" alt="" referrerpolicy="no-referrer" decoding="async"${ready ? ` src="${esc(c!.url!)}"` : ''}>`
+    + `<img class="pv-img" alt="" referrerpolicy="no-referrer" decoding="async"${urls.length ? ` src="${esc(urls[0])}"` : ''}>`
     + `</span>`;
 }
 
@@ -545,65 +432,51 @@ export function providerMark(pid: string, name: string, hintUrl?: string, icon?:
 export function localModelMark(modelId: string, modelName: string, modelUrl?: string): string {
   return markFromPlan(localModelLogoPlan(modelId, modelName, modelUrl), modelName, null);
 }
-
-/* ══════════ wiring ══════════ */
-function decodeChain(raw: string): Src[] {
-  return raw.split(' ').filter(Boolean).map(tok => {
-    const p = tok.split('|');
-    return { url: p[0], min: Number(p[1]) || 24, kind: p[2] || 'direct' };
-  });
+export function domainMark(domain: string, name: string, icon?: string | null): string {
+  return markFromPlan(domainPlan(domain, name), name, icon ?? null);
 }
 
+/* ══════════ wiring ══════════ */
 export function wireProviderLogos(root: ParentNode): void {
   injectStyles();
+  delegate();
   void ensureIndex();
 
   root.querySelectorAll<HTMLElement>('[data-pv-mark]').forEach(host => {
     if (host.dataset.pvStarted === '1') return;
     host.dataset.pvStarted = '1';
 
-    const sig = host.getAttribute('data-pv-sig') ?? '';
     const name = host.getAttribute('data-pv-name') ?? '';
-    const existing = host.getAttribute('data-pv-url');
+    const url = host.getAttribute('data-pv-url');
+    const img = imgOf(host);
 
-    if (existing) { paint(host, existing, name, host.classList.contains('pv-dark-tile')); return; }
-    if (host.dataset.pvState === 'fallback') { paintFallback(host); return; }
-
-    const chain = decodeChain(host.getAttribute('data-pv-chain') ?? '');
-    const plan = PLANS.get(sig) ?? { sig, domains: [], tokens: [name], orgs: [] };
-    if (!chain.length) { paintFallback(host); return; }
-
-    paintHunting(host);
-    const un = subscribe(sig, hit => {
-      if (!host.isConnected) { un(); return; }
-      if (hit) paint(host, hit.src.url, name, hit.dark);
-      else paintFallback(host);
-    });
-    const h = hunt(sig, chain, plan);
-    void h.first.then(hit => {
-      if (!host.isConnected) { un(); return; }
-      if (hit) paint(host, hit.src.url, name, hit.dark);
-    });
-    void h.full.then(hit => {
-      if (!host.isConnected) { un(); return; }
-      if (!hit) paintFallback(host);
-      un();
-    });
+    if (url && img) {
+      host.onclick = (ev: MouseEvent) => { ev.stopPropagation(); openZoom(url, name); };
+      if (img.complete && img.naturalWidth >= MIN_PX) succeed(host, img);
+      return;
+    }
+    if (!list(host).length) { fail(host); return; }
+    /* src markup mein already hai — browser load kar raha hai.
+       Agar tab tak complete ho gaya ho to turant handle karo. */
+    if (img && img.complete) {
+      if (img.naturalWidth >= MIN_PX) succeed(host, img);
+      else advance(host);
+    }
   });
 }
 
 export function clearProviderLogoCache(): void {
-  cache = {}; hunts.clear(); listeners.clear(); PLANS.clear();
-  clearIndex();
+  cache = {}; PLANS.clear(); clearIndex();
   try { localStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
   document.querySelectorAll<HTMLElement>('[data-pv-mark]').forEach(host => {
-    host.classList.remove('has-img', 'has-fallback', 'pv-dark-tile');
+    host.classList.remove('has-img', 'has-fallback');
     host.classList.add('is-hunting');
     host.dataset.pvStarted = '';
+    host.dataset.pvWebTried = '';
     host.dataset.pvState = 'hunting';
     host.removeAttribute('data-pv-url');
     host.onclick = null;
-    const img = host.querySelector<HTMLImageElement>('.pv-img');
+    const img = imgOf(host);
     if (img) img.removeAttribute('src');
   });
 }
@@ -622,14 +495,13 @@ function injectStyles(): void {
   s.textContent = `
 .pv-mark{position:relative;display:inline-flex;align-items:center;justify-content:center;width:100%;height:100%;min-width:26px;min-height:26px;border-radius:10px;overflow:hidden;flex:0 0 auto;isolation:isolate;background:radial-gradient(115% 115% at 28% 8%,hsl(var(--pv-h) 84% 32%/.55) 0%,transparent 62%),linear-gradient(158deg,hsl(var(--pv-h) 58% 14%/.96),hsl(calc(var(--pv-h) + 36) 50% 8%/.98));box-shadow:inset 0 0 0 1px hsl(var(--pv-h) 68% 62%/.22);transition:box-shadow .24s ease,background .3s ease,transform .24s cubic-bezier(.22,1,.36,1)}
 .pv-mark.has-img{cursor:pointer;background:#fff;box-shadow:inset 0 0 0 1px rgba(15,23,42,.10),0 2px 8px rgba(0,0,0,.16)}
-.pv-mark.has-img.pv-dark-tile{background:#0b0b0f;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12),0 2px 8px rgba(0,0,0,.4)}
 .pv-mark.has-img:hover{transform:translateY(-2px) scale(1.06);box-shadow:inset 0 0 0 1px rgba(15,23,42,.14),0 8px 22px rgba(0,0,0,.3);z-index:3}
 .pv-ocean{position:absolute;width:62%;height:auto;max-height:62%;left:50%;top:50%;transform:translate(-50%,-50%);opacity:0;transition:opacity .22s ease;pointer-events:none;filter:drop-shadow(0 0 6px rgba(56,189,248,.4))}
 .pv-mark.is-hunting .pv-ocean{opacity:1}
 .pv-ob{transform-box:fill-box;transform-origin:50% 100%;animation:pvWave 1.9s cubic-bezier(.37,0,.63,1) infinite}
 .pv-ob1{animation-delay:0s}.pv-ob2{animation-delay:.16s}.pv-ob3{animation-delay:.32s}.pv-ob4{animation-delay:.48s}.pv-ob5{animation-delay:.64s}
 @keyframes pvWave{0%{transform:scaleY(1)}50%{transform:scaleY(.34)}100%{transform:scaleY(1)}}
-.pv-img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:11%;box-sizing:border-box;opacity:0;transform:scale(.88);transition:opacity .24s ease,transform .3s cubic-bezier(.22,1,.36,1);pointer-events:none}
+.pv-img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:11%;box-sizing:border-box;opacity:0;transform:scale(.88);transition:opacity .2s ease,transform .26s cubic-bezier(.22,1,.36,1);pointer-events:none}
 .pv-mark.has-img .pv-img{opacity:1;transform:scale(1)}
 .pv-mark.has-img .pv-ocean{opacity:0}
 .pv-fallback-icon{position:absolute;left:50%;top:50%;width:56%;height:56%;transform:translate(-50%,-50%);opacity:0;transition:opacity .22s ease;pointer-events:none}

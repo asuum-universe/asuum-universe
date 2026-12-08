@@ -1,11 +1,10 @@
 /**
- * ai-router.ts — UNIVERSAL ROUTER v5
+ * ai-router.ts — UNIVERSAL ROUTER v7
  * --------------------------------------------------------------------------
- * ✅ ADAPTER BY ID **AUR HOSTNAME**: custom provider bhi sahi wire use karega.
- *    custom_gemini → generativelanguage.googleapis.com → gemini wire.
- * ✅ DOUBLE-SAFETY fallback models → valid key par "no models" nahi
- * ✅ DIAGNOSTICS: asuumDebug(pid) / asuumDebugAll()
- * ✅ Streaming + timeout + abort + sanitized errors + rate limit
+ * ✅ LOCAL-FIRST when no keys: installed local model ready → wahi answer dega
+ * ✅ FREE CLOUD fallback: dynamic models, referrer attribution, no hardcode
+ * ✅ Adapter by ID + hostname · double-safety fallback models
+ * ✅ Live activity telemetry · streaming · abort · sanitized errors
  */
 import { loadApiKey, getAllSavedProviders } from './crypto';
 import {
@@ -14,6 +13,11 @@ import {
   resolveProvider,
   displayNameFor,
 } from './providers';
+import {
+  beginActivity, pushStep, updateStep, setSource, endActivity, isTracing,
+} from './ai-activity';
+import { freeChatStream, looksAdvanced, FREE_TIP, FREE_PROVIDER_ID, FREE_LABEL } from './free-ai';
+import { isLocalReady, streamChat as localStream, getLocalState } from './local-ai';
 
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
@@ -24,6 +28,8 @@ export interface RouterResponse {
   text: string;
   provider: string;
   model: string;
+  mode?: 'cloud' | 'free' | 'local';
+  notice?: string;
 }
 
 export type TokenHandler = (piece: string, full: string) => void;
@@ -175,7 +181,6 @@ const ADAPTERS: Record<string, Adapter> = {
   },
 };
 
-/* ⚡ HOSTNAME → adapter. Custom providers ke liye universal detection. */
 const HOST_ADAPTERS: Array<{ re: RegExp; id: string }> = [
   { re: /generativelanguage\.googleapis\.com$/i, id: 'gemini' },
   { re: /(^|\.)ai\.google\.dev$/i, id: 'gemini' },
@@ -198,21 +203,16 @@ const HOST_ADAPTERS: Array<{ re: RegExp; id: string }> = [
   { re: /hyperbolic\.(xyz|ai)$/i, id: 'hyperbolic' },
 ];
 
-/** ID se, phir custom_ naam se, phir hostname se adapter dhundo */
 function adapterFor(pid: string, baseUrl?: string | null): Adapter {
   const direct = ADAPTERS[pid];
   if (direct) return direct;
-
   const bare = pid.replace(/^custom_/, '').toLowerCase();
   if (ADAPTERS[bare]) return ADAPTERS[bare];
   for (const k of Object.keys(ADAPTERS)) {
     if (bare === k || bare.startsWith(k)) return ADAPTERS[k];
   }
-
   const host = hostOf(baseUrl ?? '');
-  if (host) {
-    for (const h of HOST_ADAPTERS) if (h.re.test(host)) return ADAPTERS[h.id];
-  }
+  if (host) for (const h of HOST_ADAPTERS) if (h.re.test(host)) return ADAPTERS[h.id];
   return GENERIC;
 }
 
@@ -222,16 +222,9 @@ const modelListCache: Record<string, { list: string[]; at: number }> = {};
 const MODEL_LIST_TTL = 300000;
 
 interface Trace {
-  pid: string;
-  label: string;
-  keyPresent: boolean;
-  baseUrl: string | null;
-  wire: Wire;
-  adapterMatched: boolean;
-  tried: string[];
-  modelsFound: number;
-  usedFallback: boolean;
-  at: number;
+  pid: string; label: string; keyPresent: boolean; baseUrl: string | null;
+  wire: Wire; adapterMatched: boolean; tried: string[];
+  modelsFound: number; usedFallback: boolean; at: number;
 }
 const traces: Record<string, Trace> = {};
 
@@ -286,13 +279,11 @@ function buildMessages(messages: ChatMessage[]): ChatMessage[] {
 /* ══════════ MODEL PARSER ══════════ */
 function extractModelIds(data: unknown): string[] {
   const ids: string[] = [];
-
   function search(obj: unknown, depth: number): void {
     if (depth > 5 || !obj) return;
     if (Array.isArray(obj)) { obj.forEach(i => search(i, depth + 1)); return; }
     if (typeof obj !== 'object') return;
     const rec = obj as Record<string, unknown>;
-
     const methods = rec['supportedGenerationMethods'];
     if (Array.isArray(methods) && methods.length) {
       if (!methods.some(m => typeof m === 'string' && /generateContent/i.test(m))) return;
@@ -301,7 +292,6 @@ function extractModelIds(data: unknown): string[] {
     if (Array.isArray(endpoints) && endpoints.length) {
       if (!endpoints.some(m => typeof m === 'string' && /chat/i.test(m))) return;
     }
-
     for (const field of ['id', 'name', 'model', 'modelId', 'model_id']) {
       const v = rec[field];
       if (typeof v !== 'string') continue;
@@ -311,7 +301,6 @@ function extractModelIds(data: unknown): string[] {
     Object.values(rec).forEach(v => search(v, depth + 1));
   }
   search(data, 0);
-
   return [...new Set(ids)]
     .filter(id => !id.includes('://') && !id.includes(' ') && id.length <= 120 && isChatModel(id))
     .sort((a, b) => {
@@ -358,6 +347,10 @@ export async function fetchModelsForProvider(providerId: string): Promise<string
   const cached = modelListCache[cacheKey];
   if (cached && Date.now() - cached.at < MODEL_LIST_TTL) {
     tr.modelsFound = cached.list.length;
+    if (isTracing()) {
+      const s = pushStep('discover', 'Model list (cached)', `${cached.list.length} chat models`, { provider: providerId });
+      updateStep(s, 'ok');
+    }
     return cached.list;
   }
 
@@ -372,26 +365,34 @@ export async function fetchModelsForProvider(providerId: string): Promise<string
     for (const base of candidateBases(baseUrl)) {
       const url = trimSlash(base) + '/models';
       tr.tried.push(url);
+      const step = isTracing() ? pushStep('discover', 'Fetching model list', hostOf(url), { provider: providerId }) : '';
       const data = await getJSON(url, ad.listHeaders(apiKey));
       if (data) {
         const models = extractModelIds(data);
-        if (models.length) return save(models, false);
-      }
+        if (models.length) { updateStep(step, 'ok', `${models.length} chat models`); return save(models, false); }
+        updateStep(step, 'skip', 'no chat models in reply');
+      } else updateStep(step, 'fail', 'no response');
     }
   }
 
   if (ad.listUrls) {
     for (const url of ad.listUrls(baseUrl ?? '', apiKey)) {
       tr.tried.push(url.split('?')[0]);
+      const step = isTracing() ? pushStep('discover', 'Native model list', hostOf(url), { provider: providerId }) : '';
       const hdrs = /[?&]key=/.test(url) ? { Accept: 'application/json' } : ad.listHeaders(apiKey);
       const data = await getJSON(url, hdrs);
       if (data) {
         const models = extractModelIds(data);
-        if (models.length) return save(models, false);
-      }
+        if (models.length) { updateStep(step, 'ok', `${models.length} chat models`); return save(models, false); }
+        updateStep(step, 'skip', 'empty');
+      } else updateStep(step, 'fail', 'no response');
     }
   }
 
+  if (ad.fallbackModels.length && isTracing()) {
+    const s = pushStep('info', 'Using known model catalogue', `${ad.fallbackModels.length} models`, { provider: providerId });
+    updateStep(s, 'ok');
+  }
   return save([...ad.fallbackModels], true);
 }
 
@@ -612,12 +613,37 @@ async function tryChatStream(
   if (ad.wire === 'gemini') {
     if (baseUrl) {
       try { return await chatOpenAI(baseUrl, model, apiKey, messages, onToken, externalSignal); }
-      catch (e) { if (externalSignal?.aborted) throw e; }
+      catch (e) {
+        if (externalSignal?.aborted) throw e;
+        if (isTracing()) {
+          const s = pushStep('warn', 'OpenAI-compatible path failed', 'switching to Gemini native', { provider: providerId, model });
+          updateStep(s, 'skip');
+        }
+      }
     }
     return chatGeminiNative(model, apiKey, messages, onToken, externalSignal);
   }
 
   return chatOpenAI(baseUrl, model, apiKey, messages, onToken, externalSignal);
+}
+
+/* ══════════ LOCAL RUNNER ══════════ */
+async function runLocal(
+  messages: ChatMessage[], onToken: TokenHandler, signal?: AbortSignal
+): Promise<RouterResponse> {
+  const st = getLocalState();
+  const name = st.modelId || 'Local model';
+  const step = pushStep('provider', 'On-device model', `${name} · ${st.engine ?? 'local'}`);
+  setSource(name, st.engine ?? 'local', 'local');
+  if (signal) signal.addEventListener('abort', () => { /* local-ai apna stop handle karta hai */ }, { once: true });
+  try {
+    const text = await localStream(buildMessages(messages), onToken, { maxTokens: 1024, temperature: 0.7 });
+    updateStep(step, text ? 'ok' : 'fail', text ? `${text.length} chars` : 'empty');
+    return { text, provider: 'local', model: name, mode: 'local' };
+  } catch (e) {
+    updateStep(step, 'fail', e instanceof Error ? e.message : 'local engine error');
+    throw e;
+  }
 }
 
 /* ══════════ ROUTE — STREAMING ══════════ */
@@ -628,6 +654,9 @@ export async function routeChatRequestStream(
   preferredModel?: string,
   signal?: AbortSignal
 ): Promise<RouterResponse> {
+  beginActivity();
+  const rootStep = pushStep('route', 'Preparing your answer', 'reading your message');
+
   const selectedId = preferredProvider || (() => {
     try { return localStorage.getItem('asuum_selected_provider') || 'auto'; } catch { return 'auto'; }
   })();
@@ -637,18 +666,65 @@ export async function routeChatRequestStream(
 
   let saved: string[] = [];
   try { saved = await getAllSavedProviders(); } catch { saved = []; }
-  if (!saved.length) throw new Error('No API keys found. Add a key in Model Hub.');
+
+  const langStep = pushStep('info', 'Language detected', detectUserLanguage(messages));
+  updateStep(langStep, 'ok');
+
+  const localReady = (() => { try { return isLocalReady(); } catch { return false; } })();
+  updateStep(rootStep, 'ok',
+    saved.length ? `${saved.length} provider${saved.length > 1 ? 's' : ''} connected`
+      : localReady ? 'no keys — on-device model ready'
+        : 'no keys — free mode');
+
+  /* ── NO KEYS: local first, phir free cloud ── */
+  const wantFree = selectedId === FREE_PROVIDER_ID || saved.length === 0;
+  if (wantFree) {
+    if (localReady && selectedId !== FREE_PROVIDER_ID) {
+      try {
+        const r = await runLocal(messages, onToken, signal);
+        endActivity(true);
+        return r;
+      } catch {
+        const w = pushStep('warn', 'On-device model failed', 'trying free cloud');
+        updateStep(w, 'skip');
+      }
+    }
+    try {
+      const r = await freeChatStream(messages, onToken, signal);
+      const done = pushStep('stream', 'Answer ready', `${r.text.length} chars`, { provider: FREE_PROVIDER_ID, model: r.model });
+      updateStep(done, 'ok');
+      endActivity(true);
+      return {
+        text: r.text, provider: FREE_PROVIDER_ID, model: r.model, mode: 'free',
+        notice: looksAdvanced(messages) ? FREE_TIP : undefined,
+      };
+    } catch (e) {
+      endActivity(false);
+      throw e;
+    }
+  }
 
   const attempt = async (pid: string, limit: number): Promise<RouterResponse> => {
     const label = displayNameFor(pid);
+    const pStep = pushStep('provider', label, 'connecting', { provider: pid });
+
     let apiKey: string | null = null;
-    try { apiKey = await loadApiKey(pid); } catch { throw new Error('Failed to load key for ' + label); }
-    if (!apiKey) throw new Error('No key found for ' + label);
+    try { apiKey = await loadApiKey(pid); } catch { apiKey = null; }
+    if (!apiKey) {
+      updateStep(pStep, 'fail', 'key not readable on this device');
+      throw new Error('No key found for ' + label);
+    }
+
+    const aStep = pushStep('auth', 'Decrypting key on device', 'AES-GCM · local only', { provider: pid });
+    updateStep(aStep, 'ok', 'key unlocked');
 
     const baseUrl = resolveBaseUrl(pid, apiKey);
     const ad = adapterFor(pid, baseUrl);
+    const wStep = pushStep('endpoint', 'Endpoint resolved', baseUrl ? hostOf(baseUrl) : 'native API', { provider: pid });
+    updateStep(wStep, baseUrl || ad.listUrls ? 'ok' : 'fail', `wire: ${ad.wire}`);
 
     if (!baseUrl && ad.wire === 'openai' && !ad.listUrls && !ad.fallbackModels.length) {
+      updateStep(pStep, 'fail', 'no base URL');
       throw new Error(label + ' [' + pid + ']: No base URL. Reconnect in Model Hub.');
     }
 
@@ -658,12 +734,21 @@ export async function routeChatRequestStream(
     const pinned = selectedModel !== 'auto' ? selectedModel : modelCache[cacheKey];
     if (pinned) {
       for (const base of bases) {
+        const mStep = pushStep('model', pinned, base ? hostOf(base) : 'native', { provider: pid, model: pinned });
         try {
           const text = await tryChatStream(base, pinned, apiKey, messages, pid, onToken, signal);
-          if (text) { modelCache[cacheKey] = pinned; return { text, provider: pid, model: pinned }; }
+          if (text) {
+            modelCache[cacheKey] = pinned;
+            updateStep(mStep, 'ok', `${text.length} chars`);
+            updateStep(pStep, 'ok', 'answered');
+            setSource(label, pinned, 'cloud');
+            return { text, provider: pid, model: pinned, mode: 'cloud' };
+          }
+          updateStep(mStep, 'skip', 'empty reply');
         } catch (e) {
-          if (signal?.aborted) throw e;
+          if (signal?.aborted) { updateStep(mStep, 'skip', 'stopped'); throw e; }
           delete modelCache[cacheKey];
+          updateStep(mStep, 'fail', e instanceof Error ? e.message : 'failed');
         }
       }
     }
@@ -671,6 +756,7 @@ export async function routeChatRequestStream(
     let models = await fetchModelsForProvider(pid);
     if (!models.length && ad.fallbackModels.length) models = [...ad.fallbackModels];
     if (!models.length) {
+      updateStep(pStep, 'fail', 'no chat models');
       throw new Error(
         label + ' [' + pid + ']: No chat models found. ' +
         (baseUrl ? 'Endpoint: ' + hostOf(baseUrl) + '. ' : 'No base URL set. ') +
@@ -678,37 +764,84 @@ export async function routeChatRequestStream(
       );
     }
 
+    const pickStep = pushStep('info', 'Trying chat models', `${Math.min(limit, models.length)} of ${models.length}`, { provider: pid });
+    updateStep(pickStep, 'ok');
+
     let lastErr = 'All chat models failed';
     for (const model of models.slice(0, limit)) {
       for (const base of bases) {
+        const mStep = pushStep('model', model, base ? hostOf(base) : 'native', { provider: pid, model });
         try {
           const text = await tryChatStream(base, model, apiKey, messages, pid, onToken, signal);
-          if (text) { modelCache[cacheKey] = model; return { text, provider: pid, model }; }
+          if (text) {
+            modelCache[cacheKey] = model;
+            updateStep(mStep, 'ok', `${text.length} chars`);
+            updateStep(pStep, 'ok', 'answered');
+            setSource(label, model, 'cloud');
+            return { text, provider: pid, model, mode: 'cloud' };
+          }
+          updateStep(mStep, 'skip', 'empty reply');
         } catch (e) {
-          if (signal?.aborted) throw e;
+          if (signal?.aborted) { updateStep(mStep, 'skip', 'stopped'); throw e; }
           lastErr = e instanceof Error ? e.message : 'Unknown error';
+          updateStep(mStep, 'fail', lastErr);
         }
       }
     }
+    updateStep(pStep, 'fail', lastErr);
     throw new Error(label + ': ' + lastErr);
+  };
+
+  const rescue = async (): Promise<RouterResponse> => {
+    if (localReady) {
+      try {
+        const r = await runLocal(messages, onToken, signal);
+        endActivity(true);
+        return { ...r, notice: FREE_TIP };
+      } catch { /* fall through */ }
+    }
+    const r = await freeChatStream(messages, onToken, signal);
+    endActivity(true);
+    return { text: r.text, provider: FREE_PROVIDER_ID, model: r.model, mode: 'free', notice: FREE_TIP };
   };
 
   if (selectedId !== 'auto') {
     if (!saved.includes(selectedId)) {
+      endActivity(false);
       throw new Error('Provider "' + displayNameFor(selectedId) + '" not connected. Add it in Model Hub.');
     }
-    return attempt(selectedId, 10);
+    try {
+      const r = await attempt(selectedId, 10);
+      endActivity(true);
+      return r;
+    } catch (e) {
+      if (signal?.aborted) { endActivity(false); throw e; }
+      const w = pushStep('warn', 'Selected provider failed', localReady ? 'trying on-device model' : 'trying free cloud');
+      updateStep(w, 'skip');
+      try { return await rescue(); }
+      catch (e2) { endActivity(false); throw e2 instanceof Error ? e2 : e; }
+    }
   }
 
   const errors: string[] = [];
   for (const pid of saved) {
-    try { return await attempt(pid, 5); }
-    catch (e) {
-      if (signal?.aborted) throw e;
+    try {
+      const r = await attempt(pid, 5);
+      endActivity(true);
+      return r;
+    } catch (e) {
+      if (signal?.aborted) { endActivity(false); throw e; }
       errors.push(e instanceof Error ? e.message : pid + ': Failed');
     }
   }
-  throw new Error('All providers failed: ' + errors.join(' | '));
+
+  const w = pushStep('warn', 'All connected providers failed', localReady ? 'trying on-device model' : 'trying free cloud');
+  updateStep(w, 'skip');
+  try { return await rescue(); }
+  catch {
+    endActivity(false);
+    throw new Error('All providers failed: ' + errors.join(' | '));
+  }
 }
 
 /* ══════════ ROUTE — NON-STREAMING ══════════ */
@@ -740,8 +873,6 @@ export async function debugProvider(pid: string): Promise<void> {
   console.log('endpoints   :', tr?.tried);
   console.log('models      :', models.length, models.slice(0, 8));
   console.log('fallback?   :', tr?.usedFallback);
-  if (!tr?.keyPresent) console.warn('⚠️ Key load nahi hui — re-connect karo');
-  if (!tr?.adapterMatched) console.warn('⚠️ GENERIC adapter — hostname se match nahi hua');
 }
 
 export async function debugAll(): Promise<void> {
@@ -758,6 +889,8 @@ export async function debugAll(): Promise<void> {
   let sel = 'auto';
   try { sel = localStorage.getItem('asuum_selected_provider') || 'auto'; } catch { /* ignore */ }
   console.log('selected provider:', sel);
+  console.log('local ready:', (() => { try { return isLocalReady(); } catch { return false; } })());
+  console.log('free mode id:', FREE_PROVIDER_ID, '·', FREE_LABEL);
 }
 
 declare global {
